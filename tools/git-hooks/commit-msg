@@ -1,0 +1,4 @@
+#!/bin/sh
+# commit-msg：校验提交信息模板（功能变更 + 新增/修改/删除 文件清单）
+ROOT="$(git rev-parse --show-toplevel)" || exit 1
+node "$ROOT/tools/check-commit-msg.js" "$1"

@@ -1,0 +1,277 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Gigadevice Studio</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+  <!-- 自绘标题栏 -->
+  <header id="titlebar">
+    <div class="titlebar-left">
+      <span class="app-logo" data-icon="chip"></span>
+      <span id="titlebar-title" data-bind="text: title">Gigadevice Studio</span>
+      <span class="title-version">v3.0</span>
+    </div>
+    <div class="titlebar-center">
+      <div id="command-center" class="command-center">
+        <span data-icon="search"></span>
+        <span>Gigadevice Studio &nbsp;·&nbsp; F5 启动/继续调试 · F6 暂停 · F7 编译 · F8 下载 · F9 断点 · F10 单步</span>
+      </div>
+    </div>
+    <div class="titlebar-right">
+      <button class="titlebar-btn" id="win-minimize" title="最小化" data-icon="minimize"></button>
+      <button class="titlebar-btn" id="win-maximize" title="最大化" data-icon="maximize"></button>
+      <button class="titlebar-btn close" id="win-close" title="关闭" data-icon="close"></button>
+    </div>
+  </header>
+
+  <!-- 自绘菜单栏（与原生菜单同源命令） -->
+  <nav id="menubar"></nav>
+
+  <!-- GD32 RT-Thread 工具栏 -->
+  <div id="ide-toolbar">
+    <div class="tb-group">
+      <button class="tb-btn" data-cmd="openFolder" title="打开 GD32 BSP 文件夹 (Ctrl+O)"><span data-icon="folderOpen"></span><span>打开 BSP</span></button>
+    </div>
+    <span class="tb-sep"></span>
+    <div class="tb-group">
+      <button class="tb-btn primary" data-cmd="build" title="编译当前 BSP (F7)"><span data-icon="build"></span><span>编译</span></button>
+      <button class="tb-btn accent" data-cmd="download" title="下载固件到芯片 (F8)"><span data-icon="download"></span><span>下载</span></button>
+      <button class="tb-btn" data-cmd="clean" title="清理当前 BSP"><span data-icon="trash"></span><span>清理</span></button>
+      <button class="tb-btn" data-cmd="cancelTask" title="取消 SCons 构建任务"><span data-icon="stop"></span><span>取消</span></button>
+    </div>
+    <span class="tb-sep"></span>
+    <div class="tb-group">
+      <button class="tb-btn accent" data-cmd="debugStart" title="启动 / 继续调试 (F5)"><span data-icon="bug"></span><span>调试</span></button>
+      <button class="tb-btn" data-cmd="debugStop" title="停止调试 (Shift+F5)"><span data-icon="stop"></span></button>
+    </div>
+    <span class="tb-sep"></span>
+    <div class="tb-group">
+      <button class="tb-btn" data-cmd="serialMonitor" title="串口监视器"><span data-icon="serial"></span><span>串口</span></button>
+      <button class="tb-btn" data-cmd="showRtt" title="GD32 RT-Thread 开发环境"><span data-icon="terminal"></span><span>RT-Thread</span></button>
+    </div>
+    <div class="tb-spacer"></div>
+    <div class="tb-group tb-right">
+      <span class="tb-toolchain" id="tb-toolchain" data-bind="text: services.rtt.toolbarLabel" title="当前 BSP / 工具链">GD32 RT-Thread</span>
+    </div>
+  </div>
+
+  <!-- 工作区 -->
+  <div id="workbench">
+    <!-- 活动栏 -->
+    <nav id="activitybar">
+      <button class="activity-btn active" data-view="explorer" title="工程资源管理器 (Ctrl+Shift+E)" data-icon="files"></button>
+      <button class="activity-btn" data-view="search" title="工程中搜索 (Ctrl+Shift+F)" data-icon="search"></button>
+      <button class="activity-btn" data-view="debug" title="运行与调试 (Ctrl+Shift+D)" data-icon="bug"></button>
+      <button class="activity-btn" data-view="rtt" title="GD32 RT-Thread 开发环境" data-icon="terminal"></button>
+      <button class="activity-btn" data-view="settings" title="设置" data-icon="settings"></button>
+      <div class="activity-spacer"></div>
+      <button class="activity-btn" id="ab-theme" title="切换主题 (Alt+Shift+T)" data-bind="html: abThemeSvg" data-icon="moon"></button>
+    </nav>
+
+    <!-- 侧边栏 -->
+    <aside id="sidebar" data-bind="hidden: sidebarHidden">
+      <div class="sidebar-header">
+        <span id="sidebar-title" data-bind="text: sidebarTitle">工程资源管理器</span>
+        <div id="sidebar-actions"></div>
+      </div>
+      <div id="sidebar-body">
+        <div id="view-explorer">
+          <div class="workspace-bar" id="workspace-path" data-bind="attr: { title: workspace }">
+            <span data-icon="chevronDown"></span>
+            <span class="workspace-label">BSP</span>
+            <strong id="workspace-name" data-bind="text: workspaceName">无工程</strong>
+          </div>
+          <div id="view-explorer-tree" class="tree-container"></div>
+        </div>
+        <div id="view-search" hidden></div>
+        <div id="view-debug" hidden>
+          <div class="debug-section">
+            <div class="debug-section-title">断点 <span id="dbg-bp-count" class="count-badge">0</span></div>
+            <div id="dbg-breakpoints" class="dbg-list"><div class="dbg-empty">F9 在当前行设置断点</div></div>
+          </div>
+          <div class="debug-section">
+            <div class="debug-section-title">调用栈</div>
+            <div id="dbg-stack" class="dbg-list"><div class="dbg-empty">启动调试并暂停后显示调用栈</div></div>
+          </div>
+          <div class="debug-section">
+            <div class="debug-section-title">局部变量</div>
+            <div id="dbg-variables" class="dbg-list"><div class="dbg-empty">暂停时显示局部变量</div></div>
+          </div>
+        </div>
+        <div id="view-settings" hidden></div>
+      </div>
+    </aside>
+    <div id="sidebar-resizer" class="resizer-v" data-bind="hidden: sidebarHidden"></div>
+
+    <!-- 主区 -->
+    <main id="main-area">
+      <div id="tabs-bar">
+        <div id="tabs"></div>
+        <div id="tabs-actions"></div>
+      </div>
+      <div id="breadcrumbs"></div>
+
+      <!-- 调试控制条 -->
+      <div id="debug-toolbar" data-bind="hidden: services.debug.toolbarHidden">
+        <button class="dbg-btn" data-cmd="debugContinue" title="继续 (F5)"><span data-icon="play"></span></button>
+        <button class="dbg-btn" data-cmd="debugPause" title="暂停 (F6)"><span data-icon="pause"></span></button>
+        <button class="dbg-btn" data-cmd="debugStop" title="停止 (Shift+F5)"><span data-icon="stop"></span></button>
+        <span class="tb-sep"></span>
+        <button class="dbg-btn" data-cmd="debugOver" title="单步跳过 (F10)"><span data-icon="stepOver"></span></button>
+        <button class="dbg-btn" data-cmd="debugIn" title="单步进入 (Shift+F10)"><span data-icon="stepIn"></span></button>
+        <button class="dbg-btn" data-cmd="debugOut" title="单步跳出 (Ctrl+F10)"><span data-icon="stepOut"></span></button>
+        <span class="tb-sep"></span>
+        <button class="dbg-btn" data-cmd="toggleBreakpoint" title="切换断点 (F9)"><span data-icon="breakpoint"></span></button>
+        <span id="dbg-status" class="dbg-status" data-bind="text: services.debug.statusText">就绪</span>
+      </div>
+
+      <div id="editor-host">
+        <div id="editor-panes"></div>
+        <!-- 主界面：GD32 RT-Thread 环境总览与 BSP 浏览（由 RttView 渲染） -->
+        <div id="welcome"></div>
+      </div>
+
+      <div id="panel-resizer" class="resizer-h" data-bind="hidden: panelHidden"></div>
+      <section id="bottom-panel" data-bind="hidden: panelHidden">
+        <div id="panel-header">
+          <div id="panel-tabs">
+            <button class="panel-tab" data-panel="problems">问题 <span class="tab-badge" id="badge-problems">0</span></button>
+            <button class="panel-tab active" data-panel="build">构建输出</button>
+            <button class="panel-tab" data-panel="debugconsole">调试控制台</button>
+            <button class="panel-tab" data-panel="terminal">终端</button>
+            <button class="panel-tab" data-panel="serial">串口监视器</button>
+          </div>
+          <div class="panel-actions">
+            <button class="sb-btn" id="term-stop" title="终止任务">终止</button>
+            <button class="sb-btn" id="panel-close" title="关闭面板" data-icon="close"></button>
+          </div>
+        </div>
+        <div id="panel-problems" class="panel-body" hidden>
+          <div id="problems-content" class="problems-list"></div>
+        </div>
+        <div id="panel-build" class="panel-body build-body">
+          <pre id="build-content"></pre>
+        </div>
+        <div id="panel-debugconsole" class="panel-body" hidden>
+          <pre id="debugconsole-content"></pre>
+        </div>
+        <div id="panel-terminal" class="panel-body terminal-body" hidden>
+          <div id="term-output" class="term-output"></div>
+          <div class="term-input-row">
+            <span class="term-prompt">$</span>
+            <input type="text" id="term-input" data-bind="value: services.terminal.command" placeholder="输入命令并回车（系统 shell）" spellcheck="false">
+            <button class="mini-btn" id="term-run">运行</button>
+          </div>
+        </div>
+        <div id="panel-serial" class="panel-body serial-body" hidden>
+          <div class="serial-bar">
+            <label>端口 <select id="serial-port" data-bind="value: services.serial.port"></select></label>
+            <label>波特率
+              <select id="serial-baud" data-bind="value: services.serial.baudrate">
+                <option>9600</option><option>19200</option><option>38400</option><option>57600</option>
+                <option>115200</option><option>230400</option><option>460800</option><option>921600</option>
+              </select>
+            </label>
+            <button class="mini-btn" id="serial-refresh">刷新端口</button>
+            <button class="mini-btn primary" id="serial-toggle" data-bind="text: services.serial.toggleLabel">打开串口</button>
+            <button class="mini-btn" id="serial-clear">清空</button>
+            <label class="serial-chk"><input type="checkbox" id="serial-hex" data-bind="checked: services.serial.hexDisplay"> HEX 显示</label>
+            <span class="serial-status" id="serial-status" data-bind="text: services.serial.statusText; class: { connected: services.serial.connected }">未连接</span>
+          </div>
+          <pre id="serial-content" class="serial-content"></pre>
+          <div class="serial-send-row">
+            <input type="text" id="serial-input" data-bind="value: services.serial.draft" placeholder="输入要发送的文本，回车发送…" spellcheck="false">
+            <button class="mini-btn" id="serial-send">发送</button>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- 状态栏 -->
+  <footer id="statusbar">
+    <div class="status-left">
+      <button class="status-btn status-brand" id="sb-theme" data-bind="html: themeSvg" title="切换主题"></button>
+      <button class="status-btn" id="sb-bsp" data-bind="text: services.rtt.selectedName" title="当前 GD32 BSP">未选择 BSP</button>
+      <span class="status-item" id="sb-arch" data-bind="text: services.rtt.architectureLabel" title="架构 / 系列">GD32 RT-Thread</span>
+      <button class="status-btn" id="sb-toolchain" data-bind="text: services.rtt.selectedToolchainLabel" title="当前 BSP 绑定的工具链">GD32 RT-Thread</button>
+      <span class="status-item" id="sb-workspace" data-bind="text: sbWorkspace">就绪</span>
+    </div>
+    <div class="status-right">
+      <button class="status-btn" id="sb-clangd" title="clangd 语言服务">clangd: 未启动</button>
+      <button class="status-btn" id="sb-cursor" data-bind="text: cursorLabel">行 1, 列 1</button>
+      <span class="status-item" id="sb-lines" data-bind="text: linesLabel"></span>
+      <button class="status-btn" id="sb-indent" data-bind="text: tabSizeLabel">空格: 4</button>
+      <button class="status-btn" id="sb-encoding">UTF-8</button>
+      <button class="status-btn" id="sb-wrap" data-bind="text: wordWrapLabel">自动换行: 关</button>
+      <button class="status-btn" id="sb-language" data-bind="text: languageLabel">Plain Text</button>
+    </div>
+  </footer>
+</div>
+
+<!-- 浮层 -->
+<div id="palette" hidden>
+  <div class="palette-box">
+    <div class="palette-input-row">
+      <span id="palette-prefix">›</span>
+      <input type="text" id="palette-input" placeholder="输入文件名或命令…" spellcheck="false">
+    </div>
+    <div id="palette-list" class="palette-list"></div>
+    <div class="palette-footer"><span id="palette-placeholder">输入文件名以快速打开（输入 &gt; 切换命令面板）</span><span>↑↓ 选择 · Enter 打开 · Esc 关闭</span></div>
+  </div>
+</div>
+<div id="context-menu" class="context-menu" hidden></div>
+<div id="modal-layer" class="modal-layer" hidden></div>
+<div id="toast-host" class="toast-host"></div>
+
+<script src="vendor/cm6.js"></script>
+<!-- MVVM Core -->
+<script src="js/core/Utils.js"></script>
+<script src="js/core/Observable.js"></script>
+<script src="js/core/Binder.js"></script>
+<script src="js/core/I18n.js"></script>
+<script src="js/core/LspPaths.js"></script>
+<!-- MVVM Model -->
+<script src="js/model/ApiGateway.js"></script>
+<script src="js/model/WorkbenchModel.js"></script>
+<script src="js/model/FileModel.js"></script>
+<script src="js/model/SerialModel.js"></script>
+<script src="js/model/RttModel.js"></script>
+<script src="js/model/LspModel.js"></script>
+<!-- MVVM View（含 CM6 主题与编辑器端口） -->
+<script src="js/view/CMTheme.js"></script>
+<script src="js/view/LspEditor.js"></script>
+<script src="js/view/EditorPort.js"></script>
+<!-- MVVM ViewModel -->
+<script src="js/viewmodel/OverlayViewModel.js"></script>
+<script src="js/viewmodel/AppViewModel.js"></script>
+<script src="js/viewmodel/EditorViewModel.js"></script>
+<script src="js/viewmodel/ExplorerViewModel.js"></script>
+<script src="js/viewmodel/SearchViewModel.js"></script>
+<script src="js/viewmodel/BuildViewModel.js"></script>
+<script src="js/viewmodel/DebugViewModel.js"></script>
+<script src="js/viewmodel/SerialViewModel.js"></script>
+<script src="js/viewmodel/TerminalViewModel.js"></script>
+<script src="js/viewmodel/RttViewModel.js"></script>
+<script src="js/viewmodel/CommandViewModel.js"></script>
+<script src="js/viewmodel/SettingsViewModel.js"></script>
+<script src="js/viewmodel/LspViewModel.js"></script>
+<script src="js/viewmodel/ProblemsViewModel.js"></script>
+<!-- MVVM View -->
+<script src="js/view/MenuView.js"></script>
+<script src="js/view/LayoutView.js"></script>
+<script src="js/view/ExplorerView.js"></script>
+<script src="js/view/SearchView.js"></script>
+<script src="js/view/PanelView.js"></script>
+<script src="js/view/DebugView.js"></script>
+<script src="js/view/OverlayView.js"></script>
+<script src="js/view/SettingsView.js"></script>
+<script src="js/view/RttView.js"></script>
+<!-- 组合根 -->
+<script src="js/app.js"></script>
+</body>
+</html>

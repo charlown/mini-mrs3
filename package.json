@@ -1,0 +1,15 @@
+{
+  "name": "gigadevice-studio",
+  "productName": "Gigadevice Studio",
+  "version": "3.0.0",
+  "description": "GD32 RT-Thread embedded IDE (SCons + GD-Link/CMSIS-DAP + GDB/MI) powered by minielectron-v34.5.8-win32-x64.exe (DDD + MVVM)",
+  "main": "main.js",
+  "private": true,
+  "scripts": {
+    "build:cm6": "node tools/build-cm6.js",
+    "check:arch": "node tools/check-architecture.js"
+  },
+  "keywords": ["GD32", "RT-Thread", "RISC-V", "Arm", "SCons", "miniblink", "minielectron"],
+  "author": "",
+  "license": "ISC"
+}

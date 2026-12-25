@@ -1,0 +1,260 @@
+// -*- coding: utf-8 -*-
+/**
+ * 基础设施：为 clangd 生成编译数据库（compile_commands.json）。
+ *
+ * 通过 SCons 干跑（`-n --verbose`）取得 RT-Thread BSP 每个 C/C++ 源文件的真实编译命令，
+ * 解析为 LSP 编译数据库并缓存到 <userDir>/lsp/compile-db/<hash>/。
+ * 编译器使用工作区 toolchain/ 内匹配工具链（经 SconsBuildGateway.prepare 解析与镜像），
+ * 同时把编译器绝对路径写入 --query-driver，让 clangd 从交叉 GCC 提取系统头目录。
+ */
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const { spawn } = require('child_process');
+
+const CACHE_VERSION = 1;
+const MAX_STDOUT = 8 * 1024 * 1024;
+const DRY_RUN_TIMEOUT_MS = 90000;
+
+function slash(p) { return String(p || '').replace(/\\/g, '/'); }
+function exists(p) { try { return fs.existsSync(p); } catch (_) { return false; } }
+function norm(p) { return slash(path.resolve(p)); }
+
+function stripAnsi(text) {
+  return String(text || '').replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, '');
+}
+
+/** 按空白切分命令，尊重单/双引号（引号可嵌在 token 中，如 -I"E:/a b"） */
+function splitCommand(line) {
+  const args = [];
+  let cur = '', quote = null;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (quote) {
+      if (ch === quote) quote = null; else cur += ch;
+      continue;
+    }
+    if (ch === '"' || ch === "'") { quote = ch; continue; }
+    if (/\s/.test(ch)) { if (cur) { args.push(cur); cur = ''; } continue; }
+    cur += ch;
+  }
+  if (cur) args.push(cur);
+  return args;
+}
+
+function killChild(child) {
+  if (!child) return;
+  try { child.kill(); } catch (_) { /* ignore */ }
+  if (process.platform === 'win32' && child.pid) {
+    try { spawnSyncQuiet('taskkill', ['/PID', String(child.pid), '/T', '/F']); } catch (_) { /* ignore */ }
+  }
+}
+
+// 仅用于结束干跑子进程的同步轻量封装（避免额外引入）
+function spawnSyncQuiet(cmd, args) {
+  try {
+    const { spawnSync } = require('child_process');
+    spawnSync(cmd, args, { windowsHide: true, stdio: 'ignore', timeout: 3000 });
+  } catch (_) { /* ignore */ }
+}
+
+class ClangdCompileDb {
+  constructor({ userDir }) {
+    this.userDir = userDir;
+  }
+
+  cacheDirFor(bspPath, workspaceRoot) {
+    const key = `${slash(norm(bspPath)).toLowerCase()}|${slash(norm(workspaceRoot || '')).toLowerCase()}`;
+    const hash = crypto.createHash('sha1').update(key).digest('hex').slice(0, 10);
+    return path.join(this.userDir, 'lsp', 'compile-db', hash);
+  }
+
+  _stamps(bspPath) {
+    const out = {};
+    for (const rel of ['SConstruct', 'rtconfig.py', 'rtconfig.h', 'SConscript', 'applications/SConscript', 'board/SConscript']) {
+      const f = path.join(bspPath, rel);
+      try { out[rel] = fs.statSync(f).mtimeMs; } catch (_) { out[rel] = 0; }
+    }
+    return out;
+  }
+
+  /**
+   * 确保指定 BSP 的编译数据库存在且为最新。
+   * @param {object} opts { bsp, env, scons, ensureFile? }
+   * @returns {Promise<{dir,file,entries,queryDrivers,generated,error?}>}
+   */
+  async ensure({ bsp, env, scons, ensureFile }) {
+    const bspPath = path.resolve(bsp.path);
+    const cacheDir = this.cacheDirFor(bspPath, env.root);
+    const dbFile = path.join(cacheDir, 'compile_commands.json');
+    const metaFile = path.join(cacheDir, 'meta.json');
+
+    let meta = null;
+    try { meta = JSON.parse(fs.readFileSync(metaFile, 'utf8')); } catch (_) { meta = null; }
+
+    // 判断缓存是否仍匹配（工具链变更或关键构建脚本更新则重建）
+    let prep = null;
+    let cachedOk = false;
+    if (meta && meta.version === CACHE_VERSION && exists(dbFile)) {
+      try {
+        const envNow = require('../toolchain/ToolchainEnvironment').discover(env.root);
+        const key = new (require('../../domain/service/Gd32ToolchainSelector').Gd32ToolchainSelector)().selectToolchainKey(bsp);
+        const tc = envNow.toolchains.find(t => t.key === key);
+        cachedOk = !!(tc && slash(tc.bin || '').toLowerCase() === slash(meta.execBin || '').toLowerCase()
+          && JSON.stringify(this._stamps(bspPath)) === JSON.stringify(meta.stamps || {}));
+      } catch (_) { cachedOk = false; }
+    }
+
+    if (cachedOk) {
+      let entries = null;
+      try { entries = JSON.parse(fs.readFileSync(dbFile, 'utf8')); } catch (_) { entries = null; }
+      if (Array.isArray(entries) && entries.length) {
+        let changed = false;
+        if (ensureFile) changed = this._ensureExtraEntry(entries, bspPath, ensureFile);
+        if (changed) this._writeDb(dbFile, entries);
+        const queryDrivers = (meta.queryDrivers || []).join(',');
+        return { dir: slash(cacheDir), file: slash(dbFile), entries: entries.length, queryDrivers, generated: false };
+      }
+    }
+
+    // 生成：复用 SconsBuildGateway.prepare 解析工作区工具链与 ASCII 镜像 / 全局宏
+    prep = scons.prepare(bsp, env);
+    const vendorScons = env.scons && env.scons.vendor;
+    const args = ['-m', 'SCons', '-n', '-Q', '--verbose', `--exec-path=${slash(prep.execPath)}`,
+      ...prep.macros.map(m => `--global-macros=${m}`)];
+    // 通过 sitecustomize 把 SCons 签名库重定向到缓存目录的空库，强制干跑输出全部编译命令
+    // （不移动/不修改工作区的 .sconsign.dblite）
+    fs.mkdirSync(cacheDir, { recursive: true });
+    const injectDir = path.join(cacheDir, '_scons_inject');
+    fs.mkdirSync(injectDir, { recursive: true });
+    const siteFile = path.join(injectDir, 'sitecustomize.py');
+    const siteCode = [
+      'import os',
+      'try:',
+      '    import SCons.SConsign as _sc',
+      '    _p = os.environ.get("GD32_SCONSIGN_TMP")',
+      '    if _p:',
+      '        _sc.DB_Name = _p',
+      'except Exception:',
+      '    pass',
+      ''
+    ].join('\n');
+    if (!exists(siteFile) || fs.readFileSync(siteFile, 'utf8') !== siteCode) fs.writeFileSync(siteFile, siteCode, 'utf8');
+    const signFile = path.join(cacheDir, '_scons_inject', 'dryrun.sconsign');
+    try { fs.rmSync(signFile, { force: true }); } catch (_) { /* ignore */ }
+
+    const run = await this._runDryRun(env, prep, args, bspPath, vendorScons, injectDir, signFile);
+    if (!run.ok) {
+      throw new Error(run.error || 'SCons 干跑失败，无法生成编译数据库');
+    }
+    const entries = this._parse(run.stdout, bspPath, prep);
+    if (!entries.length) {
+      throw new Error('SCons 干跑未输出任何 C/C++ 编译命令，无法生成编译数据库');
+    }
+    if (ensureFile) this._ensureExtraEntry(entries, bspPath, ensureFile);
+
+    const gpp = path.join(prep.execPath, path.basename(prep.gcc).replace(/gcc(\.exe)?$/i, 'g++$1'));
+    const drivers = [norm(prep.gcc)];
+    if (exists(gpp)) drivers.push(norm(gpp));
+
+    fs.mkdirSync(cacheDir, { recursive: true });
+    this._writeDb(dbFile, entries);
+    const nextMeta = {
+      version: CACHE_VERSION, bsp: slash(bspPath), workspace: slash(env.root || ''),
+      execBin: slash(prep.execPath), gcc: norm(prep.gcc),
+      queryDrivers: drivers, stamps: this._stamps(bspPath), count: entries.length,
+      generatedAt: new Date().toISOString()
+    };
+    fs.writeFileSync(metaFile, JSON.stringify(nextMeta, null, 2), 'utf8');
+    return { dir: slash(cacheDir), file: slash(dbFile), entries: entries.length, queryDrivers: drivers.join(','), generated: true };
+  }
+
+  _writeDb(dbFile, entries) {
+    const tmp = `${dbFile}.tmp-${process.pid}`;
+    fs.writeFileSync(tmp, JSON.stringify(entries, null, 1), 'utf8');
+    fs.renameSync(tmp, dbFile);
+  }
+
+  /** 若打开的文件不在编译数据库中（新建/未加入 SConscript），复制一条同语言命令作为兜底 */
+  _ensureExtraEntry(entries, bspPath, file) {
+    const abs = norm(file);
+    const lower = abs.toLowerCase();
+    if (entries.some(e => slash(e.file).toLowerCase() === lower)) return false;
+    if (!/\.(c|cc|cpp|cxx)$/i.test(abs)) return false;
+    const isCpp = /\.(cc|cpp|cxx)$/i.test(abs);
+    const sample = entries.find(e => (/\.(cc|cpp|cxx)$/i.test(e.file)) === isCpp) || entries[0];
+    if (!sample) return false;
+    const args = sample.arguments.slice();
+    args[args.length - 1] = abs;
+    entries.push({ directory: sample.directory, file: abs, arguments: args });
+    return true;
+  }
+
+  _runDryRun(env, prep, args, bspPath, vendorScons, injectDir, signFile) {
+    return new Promise(resolve => {
+      const pythonPath = [injectDir, vendorScons, process.env.PYTHONPATH].filter(Boolean).join(path.delimiter);
+      let child;
+      try {
+        child = spawn(env.python, args, {
+          cwd: bspPath,
+          env: {
+            ...process.env, PYTHONPATH: pythonPath,
+            PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1',
+            RTT_ROOT: slash(env.rttRoot), RTT_EXEC_PATH: slash(prep.execPath), RTT_CC: 'gcc',
+            GD32_SCONSIGN_TMP: slash(signFile)
+          },
+          windowsHide: true, stdio: ['ignore', 'pipe', 'pipe']
+        });
+      } catch (err) { resolve({ ok: false, error: err.message }); return; }
+      let stdout = '', stderr = '', settled = false;
+      const timer = setTimeout(() => { if (!settled) { settled = true; killChild(child); resolve({ ok: false, error: 'SCons 干跑超时' }); } }, DRY_RUN_TIMEOUT_MS);
+      child.stdout.setEncoding('utf8');
+      child.stderr.setEncoding('utf8');
+      child.stdout.on('data', chunk => { if (stdout.length < MAX_STDOUT) stdout += chunk; });
+      child.stderr.on('data', chunk => { if (stderr.length < 16000) stderr += chunk; });
+      child.once('error', err => {
+        if (settled) return; settled = true; clearTimeout(timer);
+        resolve({ ok: false, error: err.message || String(err) });
+      });
+      child.once('close', code => {
+        if (settled) return; settled = true; clearTimeout(timer);
+        if (code !== 0) {
+          const tail = stripAnsi(stderr || stdout).trim().split(/\r?\n/).slice(-3).join(' | ');
+          resolve({ ok: false, error: `SCons 干跑失败（退出码 ${code}）${tail ? ': ' + tail : ''}` });
+        } else resolve({ ok: true, stdout });
+      });
+    });
+  }
+
+  _parse(stdout, bspPath, prep) {
+    const map = new Map();
+    const execPath = path.resolve(prep.execPath);
+    for (const raw of stripAnsi(stdout).split(/\r?\n/)) {
+      const line = raw.trim();
+      if (!line || !/\s-c\s/.test(line)) continue;
+      const head = line.split(/\s+/)[0];
+      if (!/(?:gcc|g\+\+|clang)(?:\.exe)?$/i.test(head)) continue;
+      const args = splitCommand(line);
+      const oi = args.indexOf('-o');
+      if (oi < 0) continue;
+      args.splice(oi, 2);
+      // 源文件为最后一个参数
+      const src = args[args.length - 1];
+      if (!/\.(c|cc|cpp|cxx)$/i.test(src)) continue;
+      const absSrc = /^([A-Za-z]:[\\/]|\/)/.test(src) ? norm(src) : norm(path.join(bspPath, src));
+      args[args.length - 1] = absSrc;
+      // 编译器写为工作区绝对路径（clangd 的 --query-driver 按绝对路径匹配）
+      const base = path.basename(args[0]);
+      const mapped = path.join(execPath, base.toLowerCase().endsWith('.exe') ? base : base + '.exe');
+      args[0] = exists(mapped) ? norm(mapped) : norm(prep.gcc);
+      // 过滤 clang 不认识的 GCC 专用告警参数，避免诊断噪声
+      const cleaned = args.filter(a => !/^-W(?:stack-usage|maybe-uninitialized|strict-overflow)=/i.test(a));
+      map.set(absSrc.toLowerCase(), { directory: slash(path.resolve(bspPath)), file: absSrc, arguments: cleaned });
+    }
+    return Array.from(map.values());
+  }
+}
+
+module.exports = { ClangdCompileDb, splitCommand };
