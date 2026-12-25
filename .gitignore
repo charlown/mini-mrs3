@@ -1,9 +1,10 @@
 # 依赖
 node_modules/
 
-# 第三方外置运行时（体积大，随程序目录外置，不入库）
+# 第三方外置运行时（体积大，随程序目录外置，不入库；仅仓库根目录的 vendor/）
 # vendor/clangd（~58MB，clangd 22.1.1）、vendor/scons（~28MB）
-vendor/
+# 注意：ui/vendor/cm6.js 是随源码提交的 CM6 离线包，不能忽略
+/vendor/
 
 # 构建 / 打包产物
 build/
