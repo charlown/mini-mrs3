@@ -6,6 +6,17 @@ GD32 / RT-Thread 嵌入式集成开发环境（Windows x64）。主进程采用 
 
 ---
 
+## 界面预览
+
+| 主界面 · 组件概览 | 主界面 · GD32 BSP 浏览 |
+|:---:|:---:|
+| ![主界面 · 组件概览](docs/images/main-1.png) | ![主界面 · GD32 BSP 浏览](docs/images/main-2.png) |
+| 工具链（Arm / RISC-V / Nuclei）、调试器、RT-Thread 版本与 24 个 GD32 BSP 的盘点概览；顶部为菜单栏与工具栏（打开 BSP / 编译 / 下载 / 清理 / 取消 / 调试 / 串口 / RT-Thread） | 按架构（Arm / RISC-V）筛选的 BSP 列表与当前 BSP 详情；下方为工具链/调试器/GDB/OpenOCD 目标信息及构建、下载、调试、打开工程源码入口 |
+
+> 截图为中文界面示例（工作区 `E:\projects\gd32-develop` 为演示用路径，实际默认工作区为程序运行目录或 `GD32_ROOT` 指定目录）。
+
+---
+
 ## 1. 仓库里有什么、没有什么
 
 | 内容 | 是否入库 | 说明 |
@@ -14,6 +25,7 @@ GD32 / RT-Thread 嵌入式集成开发环境（Windows x64）。主进程采用 
 | `package.json`、`electron-builder.yml`、`build-dir.bat`、`build-exe.bat`、`start.bat` | 入库 | 工程配置与启动/打包脚本 |
 | `ui/vendor/cm6.js` | 入库 | 已构建好的 CodeMirror 6 离线包（~1MB），运行时直接加载，**改界面无需重新构建** |
 | `AGENTS.md`、`README.md`、`.gitignore` | 入库 | 开发规则、说明文档 |
+| `docs/images/main-1.png`、`docs/images/main-2.png` | 入库 | README「界面预览」使用的两张主界面截图（2220×1380 PNG，共约 385KB） |
 | `vendor/scons/`（~28MB） | **不入库** | 内置 SCons 4.9.1（Python 源码）；构建与 clangd 编译数据库生成需要 |
 | `vendor/clangd/`（~58MB） | **不入库** | clangd 22.1.1 运行时（`bin/clangd.exe`）；C/C++ 语言服务需要 |
 | `node_modules/` | **不入库** | 仅重建 `ui/vendor/cm6.js` 时才需要（CodeMirror 6 包 + esbuild） |
