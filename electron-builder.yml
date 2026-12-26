@@ -5,7 +5,8 @@
 #   - 代价是 exe 体积变大（25.6MB → 91.7MB）；若可接受“目录版/安装版”，启动可降到 ~2s
 # 外置资源（放在 exe 同目录，不内嵌）：
 #   - toolchain/（约 4GB，编译器与调试器）
-#   - vendor/scons（约 24MB、1782 个文件，避免每次启动解压大量小文件）
+#   - vendor/scons（约 28MB、1859 个文件，外置时优先使用；若缺失，应用会用随包的
+#     tools/scons-4.9.1.zip（5.6MB 单文件）首次按需解压到用户目录，无需手动拷贝）
 appId: com.gigadevice.studio
 productName: Gigadevice Studio
 electronVersion: 34.5.8
@@ -21,6 +22,7 @@ files:
   - package.json
   - src/**/*
   - ui/**/*
+  - tools/scons-4.9.1.zip
 # vendor/scons（约 24MB、1782 个文件）与 toolchain 一样外置在 exe 同目录
 win:
   signAndEditExecutable: false

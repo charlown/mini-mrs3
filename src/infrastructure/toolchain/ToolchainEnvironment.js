@@ -58,11 +58,25 @@ const cache = new Map();
  * 编译器与调试器不再从应用目录取，而是来自工作区）。
  */
 function resolveAppRoot() {
+  const devRoot = path.resolve(__dirname, '..', '..', '..');
   const seeds = [
     process.env.GD32_STUDIO_ROOT,
     process.env.PORTABLE_EXECUTABLE_DIR,
-    process.platform === 'win32' ? path.dirname(process.execPath) : null
+    process.platform === 'win32' ? path.dirname(process.execPath) : null,
+    process.cwd()
   ].filter(Boolean).map((p) => path.resolve(p));
+  const hasVendor = (dir) => isDir(path.join(dir, 'vendor', 'scons')) || isDir(path.join(dir, 'vendor', 'clangd'));
+  // 优先返回真正带有外置 vendor/scons 或 vendor/clangd 的应用目录（便携版 exe 同级/上级或开发态仓库根）
+  for (const seed of [...seeds, devRoot]) {
+    let dir = seed;
+    for (let i = 0; i < 5; i++) {
+      if (hasVendor(dir)) return dir;
+      const parent = path.dirname(dir);
+      if (parent === dir) break;
+      dir = parent;
+    }
+  }
+  // 兼容历史逻辑：向上查找含 toolchain 的目录
   for (const seed of seeds) {
     let dir = seed;
     for (let i = 0; i < 4; i++) {
@@ -72,7 +86,7 @@ function resolveAppRoot() {
       dir = parent;
     }
   }
-  return path.resolve(__dirname, '..', '..', '..');
+  return devRoot;
 }
 
 /** 规范化工作区根：允许传工作区根、rtt 目录或 rtt/bsp/... 下的 BSP 目录 */

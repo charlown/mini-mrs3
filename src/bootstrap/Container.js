@@ -47,7 +47,7 @@ class Container {
     this._services.set('serialGateway', new PowershellSerialGateway());
     this._services.set('terminalGateway', new ProcessTerminalGateway());
 
-    const rttRepo = new Gd32RttRepository();
+    const rttRepo = new Gd32RttRepository({ userDir });
     const selector = new Gd32ToolchainSelector();
     // 工具链目录随当前 GD32 工作区动态解析（编译器/调试器取自工作区，不用内置副本）
     const workbench = this.workbench;

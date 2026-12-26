@@ -26,7 +26,8 @@ GD32 / RT-Thread 嵌入式集成开发环境（Windows x64）。主进程采用 
 | `ui/vendor/cm6.js` | 入库 | 已构建好的 CodeMirror 6 离线包（~1MB），运行时直接加载，**改界面无需重新构建** |
 | `AGENTS.md`、`README.md`、`.gitignore` | 入库 | 开发规则、说明文档 |
 | `docs/images/main-1.png`、`docs/images/main-2.png` | 入库 | README「界面预览」使用的两张主界面截图（2220×1380 PNG，共约 385KB） |
-| `vendor/scons/`（~28MB） | **不入库** | 内置 SCons 4.9.1（Python 源码）；构建与 clangd 编译数据库生成需要 |
+| `vendor/scons/`（~28MB） | **不入库** | 内置 SCons 4.9.1（Python 源码），可外置优先使用；缺失时由随包 `tools/scons-4.9.1.zip` 自动解压兜底 |
+| `tools/scons-4.9.1.zip`（5.59MB） | 入库 | SCons 4.9.1 离线压缩包，随应用打包；外部 `vendor/scons` 缺失时首次按需解压到用户目录 |
 | `vendor/clangd/`（~58MB） | **不入库** | clangd 22.1.1 运行时（`bin/clangd.exe`）；C/C++ 语言服务需要 |
 | `node_modules/` | **不入库** | 仅重建 `ui/vendor/cm6.js` 时才需要（CodeMirror 6 包 + esbuild） |
 | `build/electron-dist/`、`dist/`、`GigadeviceStudio-portable/`、`GigadeviceStudio.exe` | **不入库** | Minielectron 运行时副本与打包产物 |
@@ -83,18 +84,24 @@ git config --get core.hooksPath      # 应为 tools/git-hooks（随仓库配置�
 
 ### 3.3 恢复外置运行时：`vendor/scons` 与 `vendor/clangd`
 
-这两个目录被 `.gitignore` 排除，克隆后不存在，按功能需要补齐：
+`vendor/` 被 `.gitignore` 排除，克隆后不存在。**SCons 已随应用提供离线压缩包作为兜底，不必手动准备**；clangd 可按需要安装或拷贝。
 
-**① `vendor/scons/`（构建 / 生成编译数据库必需）**
+**① `vendor/scons/`（构建 / 生成编译数据库必需，通常无需手动准备）**
 
-从旧机器直接拷贝 `vendor/scons/`（含 `SCons/`、`bin/`、`scons-4.9.1.dist-info/`）到 `mini-mrs3/vendor/scons/`。也可自行安装：
+应用按以下顺序定位 SCons 4.9.1：
+
+1. 环境变量 `GD32_SCONS_VENDOR` 指定的目录；
+2. `GD32_STUDIO_ROOT`、`PORTABLE_EXECUTABLE_DIR`、exe 所在目录、当前目录、用户目录及其上级（最多 5 层）下的 `vendor/scons`；
+3. 应用根目录 / 工作区根下的 `vendor/scons`；
+4. **兜底**：如果以上都没有，会自动把随包分发的 `tools/scons-4.9.1.zip`（5.59MB，已随源码和打包产物提供）解压到 `%APPDATA%\GigadeviceStudio\vendor\scons`，之后直接使用，无需联网。
+
+如需自行替换/升级 SCons，可从旧机器拷贝 `vendor/scons/`（含 `SCons/`、`bin/`、`scons-4.9.1.dist-info/`）到仓库根，或安装到自定义位置后用 `GD32_SCONS_VENDOR` 指向：
 
 ```bat
 pip install --target vendor\scons scons==4.9.1
 ```
 
-- 应用按 `<应用根>/vendor/scons/SCons/__main__.py` 定位，开发模式下应用根即仓库根；
-- 缺少时构建会提示「未找到内置 SCons 4.9.1」。
+> 若更新了 `vendor/scons` 并希望随包兜底生效，运行 `node tools/build-scons-zip.js` 重新生成 `tools/scons-4.9.1.zip`。
 
 **② `vendor/clangd/`（C/C++ 语言服务：诊断、补全、悬停、跳转、引用、重命名、格式化）**
 
@@ -177,7 +184,7 @@ build-exe.bat   :: 单文件便携版，输出 GigadeviceStudio.exe
 ```
 
 - 首次运行 electron-builder 会联网下载工具（脚本已配 npmmirror 镜像），之后走缓存；
-- 打包产物**不内嵌** `vendor/clangd`、`vendor/scons`、`toolchain`：运行打包版时请把 `vendor/`（scons、clangd）放在 exe 同目录或其上级目录（向上最多 4 层），工作区仍按第 3.5 节准备；
+- 打包产物**不内嵌**外置的 `vendor/clangd`、`vendor/scons`、`toolchain`：SCons 已通过 `tools/scons-4.9.1.zip` 随包兜底（无需额外文件）；clangd 若未内置，请把 `vendor/clangd` 放在 exe 同目录/上级，或在设置页点击「安装」；工作区仍按第 3.5 节准备；
 - 运行时如果放在工作区内（或从工作区目录启动），默认工作区会自动识别为该目录，24 个 BSP 等组件状态显示为齐全。
 
 ---
@@ -188,7 +195,7 @@ build-exe.bat   :: 单文件便携版，输出 GigadeviceStudio.exe
 |---|---|
 | 启动后没有任何窗口 | 环境里有 `ELECTRON_RUN_AS_NODE` 变量，执行 `set ELECTRON_RUN_AS_NODE=` 后重试（`start.bat` 已内置） |
 | clangd 状态栏显示「clangd: 未安装」 | `vendor/clangd` 未准备；拷贝 `vendor/clangd`，或在设置页点击「安装」，或设置 `GD32_CLANGD_PATH` |
-| 构建提示「未找到内置 SCons 4.9.1」 | 缺少 `vendor/scons`，按 3.3 ① 恢复 |
+| 构建提示「未找到内置 SCons 4.9.1」 | 说明外置 `vendor/scons` 与随包 `tools/scons-4.9.1.zip` 都不可用，或缺少 Python。先确认 `python --version` 可用，再按 3.3 ① 放置 `vendor/scons` 或设置 `GD32_SCONS_VENDOR` |
 | 构建提示「未找到 Python 运行时」 | 安装 Python 3 并确保 `python --version` 可用，或用 `SCONS_PYTHON` 指向解释器 |
 | 构建提示「BSP 驱动包不完整」 | 该 BSP 的 `packages/` 下缺少对应 GD32 驱动包，离线安装驱动包后重试 |
 | 提示「未检测到 GD-Link / CMSIS-DAP 调试探针」 | 检查调试器 USB 连接、驱动与 `<工作区>/debugger` 下的 GDB Server |

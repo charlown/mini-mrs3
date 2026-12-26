@@ -9,6 +9,7 @@ const { IGd32RttRepository, assertImplements } = require('../../domain/repositor
 const { RttToolchain, Gd32Bsp, Gd32RttEnvironment, slash } = require('../../domain/model/Gd32Rtt');
 const { Gd32ToolchainSelector } = require('../../domain/service/Gd32ToolchainSelector');
 const tcEnv = require('../toolchain/ToolchainEnvironment');
+const { SconsVendor } = require('./SconsVendor');
 
 const ARCH_DIRS = [
   { key: 'arm', label: 'Arm', dir: 'arm' },
@@ -51,7 +52,8 @@ function findPython() {
 }
 
 class Gd32RttRepository {
-  constructor() {
+  constructor({ userDir } = {}) {
+    this.userDir = userDir || '';
     this.selector = new Gd32ToolchainSelector();
     assertImplements(this, IGd32RttRepository, ['scan', 'resolveOpenocdTarget', 'defaultRoot', 'defaultRttRoot']);
   }
@@ -184,14 +186,10 @@ class Gd32RttRepository {
     };
     if (!openocd.exe) errors.push('未找到 GD32 OpenOCD（调试不可用）');
 
-    // 内置 SCons 位于应用根目录 vendor/scons（与 toolchain 一样不内嵌进便携 exe）
-    const vendorScons = path.join(tcEnv.resolveAppRoot(), 'vendor', 'scons', 'SCons', '__main__.py');
+    // 内置 SCons：依次查找外置 vendor/scons（exe 同级/上级、应用根、工作区等），
+    // 仍缺失时从随应用分发的离线压缩包按需解压到用户目录（便携 exe 无需额外拷贝 vendor/scons）
     const python = findPython();
-    const scons = {
-      vendor: slash(path.dirname(path.dirname(vendorScons))),
-      ready: exists(vendorScons),
-      version: '4.9.1'
-    };
+    const scons = SconsVendor.resolve({ userDir: this.userDir, workspaceRoot: env.root, python });
     if (!scons.ready) errors.push('未找到内置 SCons 4.9.1');
     if (!python) errors.push('未找到 Python 运行时（SCons 不可用）');
 

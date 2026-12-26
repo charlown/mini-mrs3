@@ -7,6 +7,7 @@
   "private": true,
   "scripts": {
     "build:cm6": "node tools/build-cm6.js",
+    "build:scons-zip": "node tools/build-scons-zip.js",
     "check:arch": "node tools/check-architecture.js"
   },
   "keywords": ["GD32", "RT-Thread", "RISC-V", "Arm", "SCons", "miniblink", "minielectron"],
