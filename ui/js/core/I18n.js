@@ -194,6 +194,7 @@
     '至少保留一个工作区': 'Keep at Least One Workspace',
     '输入关键词开始搜索': 'Type a keyword to start searching',
     '下载完成，目标已复位': 'Download Complete, Target Reset',
+    '下载完成，Flash 读回校验通过': 'Download Complete, Flash Read-back Verified',
     '单步跳过 (F10)': 'Step Over (F10)',
     '已找到 clangd': 'clangd Found',
     '未找到 clangd': 'clangd Not Found',
@@ -348,7 +349,8 @@
     '尚未登记工作区，请在下方添加': 'No workspaces registered yet. Add one below.',
     '支持选择工作区根目录、其 rtt 子目录或任一 GD32 BSP 目录，会自动定位到工作区根。': 'You may pick a workspace root, its rtt folder, or any GD32 BSP folder; it will resolve to the workspace root.',
     '工作区是包含 rtt/ 源码与 debugger/ 的 GD32 开发目录。可以添加多个工作区并随时切换；环境盘点、编译与调试均作用于当前工作区。': 'A workspace is a GD32 development directory containing rtt/ sources and debugger/. You can register multiple workspaces and switch at any time; inventory, build and debug always apply to the current workspace.',
-    '编译器与 GDB 取自当前工作区 toolchain/，OpenOCD 等调试器取自 debugger/；固件下载（F8）与当前调试会话使用 OpenOCD + GD-Link / CMSIS-DAP，其余调试器仅盘点。': 'Compiler and GDB come from the current workspace toolchain/; OpenOCD and other debuggers come from debugger/. Firmware download (F8) and the current debug session use OpenOCD + GD-Link / CMSIS-DAP; other debuggers are listed for reference only.',
+    '编译器与 GDB 取自当前工作区 toolchain/，OpenOCD 等调试器取自 debugger/；固件下载（F8）使用 OpenOCD 标准 CMSIS-DAP 协议（无需 GD-Link 原厂 DLL / CLI），写入后读回 Flash 逐字节校验以确认真实烧录；当前调试会话使用 OpenOCD + GD-Link / CMSIS-DAP，其余调试器仅盘点。': 'Compiler and GDB come from the current workspace toolchain/; OpenOCD and other debuggers come from debugger/. Firmware download (F8) uses OpenOCD standard CMSIS-DAP (no vendor GD-Link DLL / CLI), then reads back Flash for byte-by-byte verification to confirm a real write; the current debug session also uses OpenOCD + GD-Link / CMSIS-DAP, and other debuggers are listed for reference only.',
+    '使用 OpenOCD 标准 CMSIS-DAP 将固件烧录到 GD32 Flash，并读回 Flash 逐字节校验确认真实写入 (F8)': 'Flash firmware to GD32 via OpenOCD standard CMSIS-DAP, then read back Flash byte-by-byte to confirm a real write (F8)',
     '已找到': 'Found',
     '未找到': 'Not Found',
     // ---- 设置页 ----

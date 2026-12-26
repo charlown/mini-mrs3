@@ -110,12 +110,12 @@ class RttDownloadTask {
   constructor({
     id, bspId, bspName, bspPath = null, elf, status, startedAt, finishedAt = null, durationMs = null,
     exitCode = null, cancelRequested = false, stage = '', progress = 0, error = null, log = '',
-    backend = 'openocd', flashSize = null, loadSize = null
+    backend = 'openocd', flashSize = null, loadSize = null, verified = false, verifiedBytes = null, verifyError = null
   }) {
     Object.assign(this, {
       id, action: 'download', bspId, bspName, bspPath, elf, status, startedAt, finishedAt,
       durationMs, exitCode, cancelRequested: !!cancelRequested, stage, progress,
-      error, log: log || '', backend, flashSize, loadSize
+      error, log: log || '', backend, flashSize, loadSize, verified: !!verified, verifiedBytes, verifyError
     });
   }
   toDTO() {
