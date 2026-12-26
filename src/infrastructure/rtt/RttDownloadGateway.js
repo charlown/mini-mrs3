@@ -1,11 +1,11 @@
 // -*- coding: utf-8 -*-
-/* 基础设施：GD32 固件下载网关（GD-Link GDB Server + GDB/MI，OpenOCD 作为兼容回退） */
+/* 基础设施：GD32 固件下载网关（GDLink_CLI 原厂脚本烧录 / GD-Link GDB Server + GDB/MI / OpenOCD） */
 'use strict';
 
 const fs = require('fs');
 const net = require('net');
 const path = require('path');
-const { spawn } = require('child_process');
+const { spawn, spawnSync } = require('child_process');
 const { IRttDownloadGateway, assertImplements } = require('../../domain/repository');
 const { RttDownloadTask, slash } = require('../../domain/model/Gd32Rtt');
 const { Gd32ToolchainSelector } = require('../../domain/service/Gd32ToolchainSelector');
@@ -17,8 +17,18 @@ const SERVER_READY_TIMEOUT_MS = 12000;
 const SERVER_MAX_ATTEMPTS = 2;
 // GD-Link GDB Server 内置 GDB RSP 监听端口（该版本不随 -port 参数变化）
 const GD_LINK_GDB_PORT = 5099;
+// GD32EmbeddedBuilder 同样使用这两个纯 ASCII 文件名，避免中文/空格路径影响 GDLink_CLI 解析
+const GD_LINK_CLI_SCRIPT = 'gdlinkscript.gdlink';
+const GD_LINK_CLI_HEX = 'gdlink-firmware.hex';
+
+const BACKEND_LABEL = {
+  'gdlink-cli': 'GDLink_CLI（原厂脚本烧录）',
+  'gdlink-gdb-server': 'GD-Link GDB Server',
+  openocd: 'OpenOCD'
+};
 
 function exists(p) { try { return fs.existsSync(p); } catch { return false; } }
+function removeQuiet(p) { try { if (exists(p)) fs.unlinkSync(p); } catch { /* ignore */ } }
 
 function cleanLog(text) {
   return String(text || '')
@@ -88,6 +98,31 @@ function summarizeGdLinkFailure(log, fallback) {
   const bad = lines.filter(l => /^(Error|Fail|Wrong parameter|.*failed|.*Timed out|.*timed out|\[提示\])/i.test(l));
   const picked = (bad.length ? bad.slice(-2) : lines.slice(-2)).join(' | ');
   return (picked || fallback || 'GD-Link GDB Server 下载失败').slice(0, 240);
+}
+
+/** 从 GDLink_CLI.exe（GD32EmbeddedBuilder 原厂烧录器）输出中提炼可读的失败原因 */
+function summarizeGdLinkCliFailure(log, fallback) {
+  const text = cleanLog(log);
+  if (/The file is invalid/i.test(text)) {
+    return 'GDLink_CLI 未能读取烧录脚本（请确认 GDLink_CLI.exe 与 GDLink.dll 位于同一目录且可写）';
+  }
+  if (/please set Part No|Init MCU Para failed/i.test(text)) {
+    return 'GDLink_CLI 不支持所选芯片型号（请在设置中手动指定 GD-Link 芯片型号）';
+  }
+  if (/write protected/i.test(text)) {
+    return '目标 Flash 写保护，无法烧录（请先解除读/写保护）';
+  }
+  if (/Auto connect failed|Fail to connect GD-Link|Connect failed|Fail to read MCU ID/i.test(text)) {
+    return 'GD-Link 未能连接目标芯片（请检查 JTAG/SWD 连线、供电，或重新插拔 USB）';
+  }
+  if (/Erasing failed|Reset MCU failed|No data to be downloaded/i.test(text)) {
+    return 'GDLink_CLI 擦除或写入 Flash 失败（请确认已编译生成固件且目标板状态正常）';
+  }
+  const lines = text.split('\n').map(s => s.trim()).filter(Boolean)
+    .filter(l => !/^(GDLink_CLI|GD-Link>|Type '|Connected device number|    #\d|Current SN)/i.test(l));
+  const bad = lines.filter(l => /^(ERROR|Fail|.*failed|.*invalid)/i.test(l));
+  const picked = (bad.length ? bad.slice(-2) : lines.slice(-2)).join(' | ');
+  return (picked || fallback || 'GDLink_CLI 下载失败').slice(0, 240);
 }
 
 class RttDownloadGateway {
@@ -165,22 +200,68 @@ class RttDownloadGateway {
     if (/Info:\s*Download Successfully/i.test(this.scanTail)) this.setStage('下载完成，启动目标…', 92);
   }
 
-  /** 决定下载后端：优先按配置，任一后端不可用时自动回退另一后端 */
+  /** 按 GDLink_CLI 输出推进阶段 */
+  observeGdLinkCliOutput(text) {
+    if (!this.busy) return;
+    this.scanTail = (this.scanTail + String(text || '')).slice(-2000);
+    if (/Target Device:/i.test(this.scanTail)) this.setStage('已识别目标芯片，正在烧录…', 45);
+    if (/Connect successfully/i.test(this.scanTail)) this.setStage('已连接目标芯片…', 35);
+    if (/Loading binary file|Flash Download:/i.test(this.scanTail)) this.setStage('擦除并写入 Flash…', 70);
+    if (/reset|Reset operation completed/i.test(this.scanTail)) this.setStage('下载完成，复位目标…', 92);
+  }
+
+  /** 解析工具链目录内的 objcopy（生成 Intel HEX 给 GDLink_CLI 使用） */
+  resolveObjcopy(bsp, environment) {
+    const tcs = (environment && environment.toolchains) || [];
+    const tc = typeof environment?.toolchain === 'function'
+      ? environment.toolchain(bsp.toolchainKey)
+      : tcs.find(t => t.key === bsp.toolchainKey);
+    if (!tc) return null;
+    const fromCompiler = String(tc.compiler || '').replace(/-gcc\.exe$/i, '-objcopy.exe');
+    if (fromCompiler && exists(fromCompiler)) return fromCompiler;
+    const candidates = ['riscv-none-embed-objcopy.exe', 'riscv-none-elf-objcopy.exe', 'riscv-nuclei-elf-objcopy.exe', 'arm-none-eabi-objcopy.exe'];
+    for (const name of candidates) {
+      const p = path.join(tc.binDir || '', name);
+      if (exists(p)) return p;
+    }
+    return null;
+  }
+
+  /** 决定下载后端：优先按配置，任一后端不可用时按原厂 CLI -> GDB Server -> OpenOCD 回退 */
   plan(bsp, environment, config) {
     const requested = this.selector.downloadBackend(bsp, config);
     const device = this.selector.gdLinkPartNo(bsp, config);
+    const cli = this.repo.resolveGdLinkCli(environment);
     const gdlink = this.repo.resolveGdLinkGdbServer(environment);
+    const objcopy = this.resolveObjcopy(bsp, environment);
     const tcs = (environment && environment.toolchains) || [];
     const tc = typeof environment?.toolchain === 'function'
       ? environment.toolchain(bsp.toolchainKey)
       : tcs.find(t => t.key === bsp.toolchainKey);
     const gdb = tc && tc.debugger;
+    const cliReady = !!(cli && device && objcopy);
     const gdlinkReady = !!(gdlink && device && gdb && exists(gdb));
     const target = this.repo.resolveOpenocdTarget(bsp, environment);
     const ocdReady = !!target;
 
+    if (requested === 'gdlink-cli') {
+      if (cliReady) return { backend: 'gdlink-cli', cli, device, objcopy };
+      if (gdlinkReady) return {
+        backend: 'gdlink-gdb-server', server: gdlink, device, gdb,
+        note: '# GDLink_CLI 或 objcopy 不可用，已自动回退 GD-Link GDB Server\n'
+      };
+      if (ocdReady) return {
+        backend: 'openocd', target,
+        note: '# GDLink_CLI 或 objcopy 不可用，已自动回退 OpenOCD\n'
+      };
+      return { backend: 'gdlink-cli', error: '未找到可用的 GDLink_CLI.exe（含 GDLink.dll）、objcopy 或芯片型号' };
+    }
     if (requested === 'gdlink-gdb-server') {
       if (gdlinkReady) return { backend: 'gdlink-gdb-server', server: gdlink, device, gdb };
+      if (cliReady) return {
+        backend: 'gdlink-cli', cli, device, objcopy,
+        note: '# GD-Link GDB Server 不可用，已自动回退 GDLink_CLI 原厂脚本烧录\n'
+      };
       if (ocdReady) return {
         backend: 'openocd', target,
         note: '# GD-Link GDB Server 不可用，已自动回退 OpenOCD\n'
@@ -192,7 +273,11 @@ class RttDownloadGateway {
       backend: 'gdlink-gdb-server', server: gdlink, device, gdb,
       note: '# OpenOCD 目标配置缺失，已自动使用 GD-Link GDB Server\n'
     };
-    return { backend: 'openocd', error: `未找到 ${bsp.name} 对应的 GD-Link OpenOCD 配置或 GDB Server` };
+    if (cliReady) return {
+      backend: 'gdlink-cli', cli, device, objcopy,
+      note: '# OpenOCD 与 GDB Server 不可用，已自动使用 GDLink_CLI 原厂脚本烧录\n'
+    };
+    return { backend: 'openocd', error: `未找到 ${bsp.name} 对应的 GD-Link OpenOCD 配置或 GD-Link 下载工具` };
   }
 
   start(bsp, environment) {
@@ -209,7 +294,8 @@ class RttDownloadGateway {
       elf: { path: slash(elfPath), size: fs.statSync(elfPath).size },
       flashSize: exists(binPath) ? fs.statSync(binPath).size : null,
       status: 'running', startedAt: new Date().toISOString(),
-      stage: plan.backend === 'gdlink-gdb-server' ? '连接 GD-Link GDB Server…' : '连接 GD-Link 探针…',
+      stage: plan.backend === 'gdlink-cli' ? '准备 GDLink_CLI 烧录脚本…'
+        : (plan.backend === 'gdlink-gdb-server' ? '连接 GD-Link GDB Server…' : '连接 GD-Link 探针…'),
       progress: 8, backend: plan.backend
     });
     this.current = task;
@@ -247,9 +333,11 @@ class RttDownloadGateway {
         task.status = 'failed';
         task.error = (task.timedOut && task.error)
           ? task.error
-          : (plan.backend === 'gdlink-gdb-server'
-            ? summarizeGdLinkFailure(task.log, `GD-Link GDB Server 退出码 ${code === null ? '未知' : code}`)
-            : summarizeOpenocdFailure(task.log, `OpenOCD 退出码 ${code === null ? '未知' : code}`));
+          : (plan.backend === 'gdlink-cli'
+            ? summarizeGdLinkCliFailure(task.log, `GDLink_CLI 退出码 ${code === null ? '未知' : code}`)
+            : (plan.backend === 'gdlink-gdb-server'
+              ? summarizeGdLinkFailure(task.log, `GD-Link GDB Server 退出码 ${code === null ? '未知' : code}`)
+              : summarizeOpenocdFailure(task.log, `OpenOCD 退出码 ${code === null ? '未知' : code}`)));
         task.stage = '下载失败';
       }
       this.onEvent('rtt:downloadEvent', {
@@ -260,12 +348,12 @@ class RttDownloadGateway {
     this._finish = finish;
 
     if (plan.error) {
-      this.append(`# 下载后端: ${plan.backend === 'gdlink-gdb-server' ? 'GD-Link GDB Server' : 'OpenOCD'}\n${plan.error}\n`);
+      this.append(`# 下载后端: ${BACKEND_LABEL[plan.backend] || plan.backend}\n${plan.error}\n`);
       finish(1, null, null);
       return { ok: false, error: plan.error, task: this.publicTask() };
     }
     this.append(`# 指定 BSP: ${bsp.name} (${bsp.id})\n# 固件: ${slash(elfPath)}\n`);
-    this.append(`# 下载后端: ${plan.backend === 'gdlink-gdb-server' ? 'GD-Link GDB Server' : 'OpenOCD'}\n`);
+    this.append(`# 下载后端: ${BACKEND_LABEL[plan.backend] || plan.backend}\n`);
     if (plan.note) this.append(plan.note);
 
     this.timer = setTimeout(() => {
@@ -277,12 +365,97 @@ class RttDownloadGateway {
       killTree(this.gdbChild);
     }, DOWNLOAD_TIMEOUT_MS);
 
-    if (plan.backend === 'gdlink-gdb-server') {
+    if (plan.backend === 'gdlink-cli') {
+      this.startGdLinkCli(bsp, bspPath, elfPath, plan, task, finish);
+    } else if (plan.backend === 'gdlink-gdb-server') {
       this.startGdLink(bsp, bspPath, elfPath, plan, task, finish);
     } else {
       this.startOpenocd(bspPath, plan.target, task, finish);
     }
     return { ok: true, task: this.publicTask() };
+  }
+
+  /**
+   * GD32EmbeddedBuilder 原厂 RISC-V 烧录方式：GDLink_CLI.exe -commandfile gdlinkscript.gdlink
+   * 由 objcopy 将 rtthread.elf 转为 Intel HEX（携带 Flash 地址），脚本按 sd/connect/load/halt/reset/q 执行。
+   */
+  startGdLinkCli(bsp, bspPath, elfPath, plan, task, finish) {
+    const cliDir = plan.cli.dir;
+    const scriptPath = path.join(cliDir, GD_LINK_CLI_SCRIPT);
+    const hexPath = path.join(cliDir, GD_LINK_CLI_HEX);
+    const args = this.selector.gdLinkCliArgs(GD_LINK_CLI_SCRIPT);
+    let settled = false;
+    const cleanup = () => { removeQuiet(scriptPath); removeQuiet(hexPath); };
+    const done = code => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      this.child = null;
+      finish(code, null, null);
+    };
+
+    const run = async () => {
+      this.append(`$ ${slash(plan.objcopy)} -O ihex ${slash(elfPath)} ${GD_LINK_CLI_HEX}\n# cwd: ${slash(cliDir)}\n`);
+      const conv = spawnSync(plan.objcopy, ['-O', 'ihex', slash(elfPath), GD_LINK_CLI_HEX], {
+        cwd: cliDir, windowsHide: true, encoding: 'utf8', timeout: 30000
+      });
+      if (conv.error || conv.status !== 0) {
+        throw new Error(`objcopy 生成 Intel HEX 失败: ${cleanLog((conv.stderr || conv.stdout || conv.error && conv.error.message || '')).trim() || `exit ${conv.status}`}`);
+      }
+      const hexText = fs.readFileSync(hexPath, 'ascii');
+      const hexBytes = [...hexText.matchAll(/^:([0-9A-Fa-f]{2})/gm)].reduce((n, m) => n + parseInt(m[1], 16), 0);
+      if (hexBytes > 0) {
+        task.loadSize = hexBytes;
+        if (!task.flashSize) task.flashSize = hexBytes;
+      }
+      this.append(`# Intel HEX 镜像: ${hexBytes} B，芯片型号: ${plan.device}\n\n`);
+
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const connectUnderReset = attempt > 0;
+        const lines = this.selector.gdLinkCliScriptLines({
+          device: plan.device, hexName: GD_LINK_CLI_HEX, connectUnderReset
+        });
+        fs.writeFileSync(scriptPath, lines.join('\r\n'), 'ascii');
+        this.setStage(connectUnderReset ? '连接-under-reset 重试烧录…' : '运行 GDLink_CLI 烧录脚本…', 20);
+        this.append(`$ GDLink_CLI.exe ${args.join(' ')}\n${lines.join('\n')}\n`);
+        const result = await new Promise(resolve => {
+          let child;
+          try {
+            child = spawn(plan.cli.exe, args, {
+              cwd: cliDir, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe']
+            });
+          } catch (err) { resolve({ code: 1, error: err }); return; }
+          this.child = child;
+          let log = '';
+          const onData = chunk => {
+            log += String(chunk || '');
+            this.append(chunk);
+            this.observeGdLinkCliOutput(chunk);
+          };
+          child.stdout.setEncoding('utf8');
+          child.stderr.setEncoding('utf8');
+          child.stdout.on('data', onData);
+          child.stderr.on('data', onData);
+          child.once('error', err => resolve({ code: 1, error: err, log }));
+          child.once('close', (code, signal) => resolve({ code, signal, log }));
+        });
+        const text = cleanLog(result.log);
+        const ok = result.code === 0
+          && /Connect(ed)? successfully/i.test(text)
+          && /Loading binary file/i.test(text)
+          && !/(Fail to |failed|ERROR:|The file is invalid|No data to be downloaded|write protected)/i.test(text);
+        if (ok) { done(0); return; }
+        if (settled || task.cancelRequested || task.timedOut) { done(1); return; }
+        if (attempt === 0) {
+          this.append(`\n[提示] GDLink_CLI 首次烧录未成功，正在以 SetConnectUnderReset 1 重试…\n`);
+          await new Promise(r => setTimeout(r, 700));
+        } else {
+          done(1);
+          return;
+        }
+      }
+    };
+    run().catch(err => { if (!settled) { this.append(`\n${err.message || String(err)}\n`); done(1); } });
   }
 
   /** GD-Link 原厂 GDB Server + GDB/MI 下载（不依赖 OpenOCD 目标配置） */

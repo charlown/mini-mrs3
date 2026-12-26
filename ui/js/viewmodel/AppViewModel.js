@@ -214,7 +214,7 @@ class AppViewModel extends ViewModel {
       { id: 'openFile', label: '打开文件...', icon: 'file', action: () => this.openFileDialog() },
       { id: 'build', label: '编译当前 BSP (SCons)', icon: 'build', key: 'F7', action: m('build') },
       { id: 'buildDownload', label: '编译并下载当前 BSP', icon: 'download', key: 'Ctrl+F8', action: m('buildDownload') },
-      { id: 'download', label: '下载到芯片 (GD-Link GDB Server 烧录)', icon: 'download', key: 'F8', action: m('download') },
+      { id: 'download', label: '下载到芯片 (GD-Link 烧录)', icon: 'download', key: 'F8', action: m('download') },
       { id: 'downloadCancel', label: '取消固件下载', icon: 'stop', action: m('downloadCancel') },
       { id: 'clean', label: '清理当前 BSP', icon: 'trash', action: m('clean') },
       { id: 'cancelTask', label: '取消构建任务', icon: 'stop', action: m('cancelTask') },
@@ -375,7 +375,7 @@ class AppViewModel extends ViewModel {
   showShortcuts() {
     const rows = [
       ['F7', '编译当前 GD32 BSP (SCons)'],
-      ['F8', '下载固件到芯片（优先 GD-Link GDB Server，兼容 OpenOCD）'],
+      ['F8', '下载固件到芯片（RISC-V 使用 GDLink_CLI 原厂脚本，兼容 GDB Server / OpenOCD）'],
       ['Ctrl + F8', '编译并下载当前 GD32 BSP'],
       ['F5', '启动调试；调试暂停时继续运行'],
       ['F6', '暂停调试（中断正在运行的目标）'],

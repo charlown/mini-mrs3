@@ -55,7 +55,7 @@ class Gd32RttRepository {
   constructor({ userDir } = {}) {
     this.userDir = userDir || '';
     this.selector = new Gd32ToolchainSelector();
-    assertImplements(this, IGd32RttRepository, ['scan', 'resolveOpenocdTarget', 'resolveGdLinkGdbServer', 'defaultRoot', 'defaultRttRoot']);
+    assertImplements(this, IGd32RttRepository, ['scan', 'resolveOpenocdTarget', 'resolveGdLinkGdbServer', 'resolveGdLinkCli', 'defaultRoot', 'defaultRttRoot']);
   }
 
   defaultRoot() { return tcEnv.defaultWorkspaceRoot(); }
@@ -191,7 +191,16 @@ class Gd32RttRepository {
       dir: slash(path.dirname(gdlinkExe)),
       ready: exists(gdlinkExe) && exists(path.join(path.dirname(gdlinkExe), 'GDLink.dll'))
     };
-    if (!openocd.exe && !gdlinkGdbServer.ready) errors.push('未找到 GD32 OpenOCD 或 GD-Link GDB Server（下载/调试不可用）');
+    // GDLink_CLI.exe：GD32EmbeddedBuilder 原厂命令行烧录器（RISC-V 下载首选）
+    const cliExe = path.join(debuggerRoot, 'GDLinkGDBServer', 'GDLink_CLI.exe');
+    const gdlinkCli = {
+      exe: exists(cliExe) ? slash(cliExe) : null,
+      dir: slash(path.dirname(cliExe)),
+      ready: exists(cliExe) && exists(path.join(path.dirname(cliExe), 'GDLink.dll'))
+    };
+    if (!openocd.exe && !gdlinkGdbServer.ready && !gdlinkCli.ready) {
+      errors.push('未找到 GD32 OpenOCD 或 GD-Link 下载工具（下载/调试不可用）');
+    }
 
     // 内置 SCons：依次查找外置 vendor/scons（exe 同级/上级、应用根、工作区等），
     // 仍缺失时从随应用分发的离线压缩包按需解压到用户目录（便携 exe 无需额外拷贝 vendor/scons）
@@ -205,7 +214,7 @@ class Gd32RttRepository {
 
     return new Gd32RttEnvironment({
       root, rttRoot: rtt, rttVersion: this.readRttVersion(rtt), reachable: isDir(root) && ready,
-      toolchainDir: env.toolchainDir, toolchains, debuggers, bsps, openocd, gdlinkGdbServer, scons, python, errors
+      toolchainDir: env.toolchainDir, toolchains, debuggers, bsps, openocd, gdlinkGdbServer, gdlinkCli, scons, python, errors
     }).toDTO();
   }
 
@@ -225,6 +234,13 @@ class Gd32RttRepository {
   resolveGdLinkGdbServer(env) {
     const e = env || this.scan();
     const s = e.gdlinkGdbServer;
+    return s && s.ready ? { exe: s.exe, dir: s.dir } : null;
+  }
+
+  /** 解析工作区内的 GDLink_CLI.exe（原厂命令行烧录器） */
+  resolveGdLinkCli(env) {
+    const e = env || this.scan();
+    const s = e.gdlinkCli;
     return s && s.ready ? { exe: s.exe, dir: s.dir } : null;
   }
 }

@@ -94,7 +94,7 @@ class RttView {
               <h2>${U.icon('terminal', 15)}<span>调试器</span></h2>
               <span class="gh-meta">${ov.dgOk}/${ov.dgTotal} 已找到</span>
             </header>
-            <p class="gh-desc">编译器与 GDB 取自当前工作区 toolchain/，OpenOCD 等调试器取自 debugger/；固件下载（F8）优先使用 GD-Link GDB Server，兼容 OpenOCD；当前调试会话使用 OpenOCD + GD-Link / CMSIS-DAP，其余调试器仅盘点。</p>
+            <p class="gh-desc">编译器与 GDB 取自当前工作区 toolchain/，OpenOCD 等调试器取自 debugger/；固件下载（F8）RISC-V 使用 GDLink_CLI 原厂脚本烧录，其余兼容 GD-Link GDB Server / OpenOCD；当前调试会话使用 OpenOCD + GD-Link / CMSIS-DAP，其余调试器仅盘点。</p>
             <div class="gh-grid-3">${debuggerCards}</div>
           </section>
 
@@ -397,7 +397,7 @@ class RttView {
         <div class="gh-detail-actions">
           <button class="gh-btn primary" id="gh-build" ${locked ? 'disabled' : ''}>${U.icon('build', 13)}<span>编译 (SCons)</span></button>
           <button class="gh-btn accent" id="gh-build-download" ${locked ? 'disabled' : ''} title="编译指定 BSP 并将其 rtthread.elf 烧录到 GD32 Flash (Ctrl+F8)">${U.icon('download', 13)}<span>编译并下载</span></button>
-          <button class="gh-btn accent" id="gh-download" ${locked || !elf ? 'disabled' : ''} title="使用 GD-Link GDB Server（兼容 OpenOCD）将 rtthread.elf 烧录到 GD32 Flash 并复位 (F8)">${U.icon('download', 13)}<span>${dlBusy ? '下载中…' : '下载 (F8)'}</span></button>
+          <button class="gh-btn accent" id="gh-download" ${locked || !elf ? 'disabled' : ''} title="使用 GD-Link 原厂烧录器（RISC-V 优先 GDLink_CLI，兼容 GDB Server / OpenOCD）将固件烧录到 GD32 Flash 并复位 (F8)">${U.icon('download', 13)}<span>${dlBusy ? '下载中…' : '下载 (F8)'}</span></button>
           ${dlBusy ? `<button class="gh-btn" id="gh-download-cancel">${U.icon('stop', 13)}<span>取消下载</span></button>` : ''}
           <button class="gh-btn" id="gh-clean" ${locked ? 'disabled' : ''}>${U.icon('trash', 13)}<span>清理</span></button>
           ${running ? `<button class="gh-btn" id="gh-cancel">${U.icon('stop', 13)}<span>取消任务</span></button>` : ''}

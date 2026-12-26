@@ -42,7 +42,8 @@ class BuildViewModel extends ViewModel {
           // 使用实际烧录镜像大小（rtthread.bin / GDB load-size），而非含调试符号的 ELF 文件大小
           const bytes = t.flashSize || t.loadSize;
           const kb = bytes ? ` ${(bytes / 1024).toFixed(1)} KB (${bytes} B)` : '';
-          const backend = t.backend === 'gdlink-gdb-server' ? 'GD-Link GDB Server' : 'OpenOCD';
+          const backend = t.backend === 'gdlink-cli' ? 'GDLink_CLI'
+            : (t.backend === 'gdlink-gdb-server' ? 'GD-Link GDB Server' : 'OpenOCD');
           this.appendLine(`\n[下载完成] ${t.bspName || ''} · ${backend} -> Flash${kb}${elapsed} · 目标已复位\n`, 'log-ok');
         } else if (t.status === 'cancelled') {
           this.appendLine(`\n[下载已取消] ${t.bspName || ''}${elapsed}\n`, 'log-warn');

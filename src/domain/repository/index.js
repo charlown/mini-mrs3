@@ -31,6 +31,7 @@ const IConfigurationRepository = Symbol('IConfigurationRepository');
  *  scan(rttRoot?): Gd32RttEnvironment DTO （RT-Thread 源码、GD32 BSP、工具链与调试器盘点）
  *  resolveOpenocdTarget(bsp, env?): { exe, scripts, config } | null
  *  resolveGdLinkGdbServer(env?): { exe, dir, ready } | null
+ *  resolveGdLinkCli(env?): { exe, dir, ready } | null
  */
 const IGd32RttRepository = Symbol('IGd32RttRepository');
 

@@ -5,7 +5,7 @@
 const C23_BOOL_CONFLICT_SERIES = new Set(['gd32f10x', 'gd32f20x', 'gd32f3x0']);
 // GD32VF103 系列为 128 KB Flash，RT-Thread 默认 BSP 的 -O0 且未开启函数/数据段分离会溢出
 const SMALL_FLASH_RISCV_BOARD = /^gd32vf103/i;
-// GD-Link GDB Server -device 参数支持的芯片型号（仅列确定可映射的 BSP 系列）
+// GD-Link（GDB Server -device / GDLink_CLI 脚本 sd）支持的芯片型号（仅列确定可映射的 BSP 系列）
 const GD_LINK_PART_NO_BY_PREFIX = [
   ['gd32vf103r', 'GD32VF103RBT6'],
   ['gd32vf103v', 'GD32VF103VBT6'],
@@ -85,11 +85,37 @@ class Gd32ToolchainSelector {
     return args;
   }
 
-  /** 下载后端策略：auto 对可识别 GD-Link 型号的 BSP 优先 GD-Link GDB Server，否则 OpenOCD */
+  /** GDLink_CLI.exe 命令行参数（与 GD32EmbeddedBuilder 一致：commandfile 为首个参数） */
+  gdLinkCliArgs(scriptName) {
+    return scriptName ? ['-commandfile', scriptName] : [];
+  }
+
+  /**
+   * GDLink_CLI.exe 脚本内容（复刻 GD32EmbeddedBuilder 的 GDLinkOperation 烧录流程）：
+   *   SetConnectUnderReset <0|1> / sd <PartNo> / connect / load "<hex>" / halt / reset / q
+   * 使用 Intel HEX 时地址由镜像自带，无需硬编码 Flash 起始地址。
+   */
+  gdLinkCliScriptLines({ device, hexName, connectUnderReset = false } = {}) {
+    if (!device || !hexName) return [];
+    return [
+      `SetConnectUnderReset ${connectUnderReset ? 1 : 0}`,
+      `sd ${device}`,
+      'connect',
+      `load "${hexName}"`,
+      'halt',
+      'reset',
+      'q',
+      ''
+    ];
+  }
+
+  /** 下载后端策略：auto 对 RISC-V GD32VF103 优先原厂 GDLink_CLI 脚本烧录，其次 GD-Link GDB Server / OpenOCD */
   downloadBackend(bsp, config = {}) {
     const pref = String(config.downloadBackend || 'auto').toLowerCase();
+    if (pref === 'gdlink-cli') return 'gdlink-cli';
     if (pref === 'gdlink' || pref === 'gdlink-gdb-server') return 'gdlink-gdb-server';
     if (pref === 'openocd') return 'openocd';
+    if (bsp && bsp.arch === 'risc-v' && this.gdLinkPartNo(bsp, config)) return 'gdlink-cli';
     return this.gdLinkPartNo(bsp, config) ? 'gdlink-gdb-server' : 'openocd';
   }
 }
