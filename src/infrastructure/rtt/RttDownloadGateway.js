@@ -132,13 +132,15 @@ class RttDownloadGateway {
     this.scanTail = '';
     this.emit('start', { action: 'download', project: bsp.name, bspId: bsp.id });
 
-    // cwd 固定在 BSP 目录，使用相对文件名，避免中文/空格路径在 Tcl 中的转义问题
+    // cwd 固定在 BSP 目录，使用相对文件名，避免中文/空格路径在 Tcl 中的转义问题。
+    // RISC-V 目标配置（如 openocd_gdlink_gd32vf103.cfg）末尾自带 init，
+    // 因此 gdb/tcl/telnet port 必须在 -f 之前设置，否则报 "must be used before 'init'"。
     const args = [
       '-s', slash(target.scripts),
-      '-f', slash(target.config),
       '-c', 'gdb port disabled',
       '-c', 'tcl port disabled',
       '-c', 'telnet port disabled',
+      '-f', slash(target.config),
       '-c', 'program {rtthread.elf} verify reset exit'
     ];
     this.append(`$ openocd ${args.join(' ')}\n# cwd: ${slash(bspPath)}\n\n`);

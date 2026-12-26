@@ -170,12 +170,14 @@ class RttDebugGateway {
   }
 
   async launchOpenOcd(session, target, port) {
+    // 端口配置必须在 -f 之前：RISC-V 目标配置末尾自带 init，
+    // 在 init 之后调用 'gdb port' 会报 "must be used before 'init'"。
     const args = [
       '-s', slash(target.scripts),
-      '-f', slash(target.config),
       '-c', `gdb port ${port}`,
       '-c', 'tcl port disabled',
-      '-c', 'telnet port disabled'
+      '-c', 'telnet port disabled',
+      '-f', slash(target.config)
     ];
     const server = spawn(target.exe, args, {
       cwd: path.dirname(target.exe), windowsHide: true, stdio: ['ignore', 'pipe', 'pipe']
