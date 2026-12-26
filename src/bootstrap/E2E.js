@@ -141,18 +141,20 @@ async function run(container) {
     MVVM.rtt.selectBsp('risc-v/gd32vf103r-start');
     await new Promise(r=>setTimeout(r,150));
     let snap = null;
+    const seen = new Set();
     if (ready) {
       await api.rttDownload({ bspId: 'risc-v/gd32vf103r-start', root });
       snap = await api.rttDownloadSnapshot();
       for (let i=0; i<240 && snap && snap.status==='running'; i++) {
         await new Promise(r=>setTimeout(r,500));
         snap = await api.rttDownloadSnapshot();
+        if (snap) seen.add(snap.progress);
       }
     }
     MVVM.rtt.selectBsp('arm/gd32103c-eval');
     await new Promise(r=>setTimeout(r,120));
     const log = (snap && snap.log) || '';
-    return JSON.stringify({ ready, status: snap && snap.status, backend: snap && snap.backend, error: (snap && snap.error) || '', ms: snap && snap.durationMs, flashSize: snap && snap.flashSize, loadSize: snap && snap.loadSize, verified: snap && snap.verified, verifiedBytes: snap && snap.verifiedBytes, bspPinned: log.includes('# 指定 BSP: gd32vf103r-start'), hasDownloadOk: log.includes('Programming Finished') && log.includes('Verified OK'), hasCmsisDap: log.includes('CMSIS-DAP: Interface ready'), hasReadbackVerify: log.includes('# Flash 读回校验通过'), hasCliScript: log.includes('gdlinkscript.gdlink'), hasPacketError: log.includes('Ignoring packet error'), settingsBackend: (MVVM.app.config() || {}).downloadBackend || 'auto' });
+    return JSON.stringify({ ready, status: snap && snap.status, backend: snap && snap.backend, error: (snap && snap.error) || '', ms: snap && snap.durationMs, flashSize: snap && snap.flashSize, loadSize: snap && snap.loadSize, verified: snap && snap.verified, verifiedBytes: snap && snap.verifiedBytes, progressSteps: seen.size, maxProgress: seen.size ? Math.max(...seen) : 0, bspPinned: log.includes('# 指定 BSP: gd32vf103r-start'), hasDownloadOk: log.includes('# Flash 写入完成') && log.includes('# Flash 读回校验通过'), hasCmsisDap: log.includes('CMSIS-DAP: Interface ready'), hasReadbackVerify: log.includes('# Flash 读回校验通过'), hasCliScript: log.includes('gdlinkscript.gdlink'), hasPacketError: log.includes('Ignoring packet error'), settingsBackend: (MVVM.app.config() || {}).downloadBackend || 'auto' });
   })()`);
   await step('riscvBuildDownload', `(async()=>{
     MVVM.rtt.selectBsp('risc-v/gd32vf103r-start');
@@ -164,9 +166,9 @@ async function run(container) {
     const buildTask = MVVM.rtt.task();
     MVVM.rtt.selectBsp('arm/gd32103c-eval');
     await new Promise(r=>setTimeout(r,120));
-    return JSON.stringify({ ok: res && res.ok, status: snap && snap.status, backend: snap && snap.backend, bspId: snap && snap.bspId, buildStatus: buildTask && buildTask.status, flashSize: snap && snap.flashSize, loadSize: snap && snap.loadSize, verified: snap && snap.verified, verifiedBytes: snap && snap.verifiedBytes, hasDownloadOk: log.includes('Programming Finished') && log.includes('Verified OK'), hasCmsisDap: log.includes('CMSIS-DAP: Interface ready'), hasReadbackVerify: log.includes('# Flash 读回校验通过'), hasCliScript: log.includes('gdlinkscript.gdlink'), hasPacketError: log.includes('Ignoring packet error'), error: (snap && snap.error) || (res && res.error) || '' });
+    return JSON.stringify({ ok: res && res.ok, status: snap && snap.status, backend: snap && snap.backend, bspId: snap && snap.bspId, buildStatus: buildTask && buildTask.status, flashSize: snap && snap.flashSize, loadSize: snap && snap.loadSize, verified: snap && snap.verified, verifiedBytes: snap && snap.verifiedBytes, hasDownloadOk: log.includes('# Flash 写入完成') && log.includes('# Flash 读回校验通过'), hasCmsisDap: log.includes('CMSIS-DAP: Interface ready'), hasReadbackVerify: log.includes('# Flash 读回校验通过'), hasCliScript: log.includes('gdlinkscript.gdlink'), hasPacketError: log.includes('Ignoring packet error'), error: (snap && snap.error) || (res && res.error) || '' });
   })()`);
-  await step('downloadUI', '(async()=>{MVVM.app.showView("rtt");await new Promise(r=>setTimeout(r,160));const btn=document.getElementById("gh-download");const tb=document.querySelector("#ide-toolbar [data-cmd=download]");const cmd=MVVM.app.commands.find(c=>c.id==="download");const bd=MVVM.app.commands.find(c=>c.id==="buildDownload");return JSON.stringify({btnExists:!!btn,btnDisabled:btn?btn.disabled:null,btnText:((btn&&btn.textContent)||"").trim(),btnTitle:(btn&&btn.title)||"",toolbar:!!tb,command:!!cmd,cmdKey:cmd&&cmd.key,cmdLabel:cmd&&cmd.label,buildDownloadBtn:!!document.getElementById("gh-build-download"),buildDownloadToolbar:!!document.querySelector("#ide-toolbar [data-cmd=buildDownload]"),buildDownloadCmd:!!bd,buildDownloadKey:bd&&bd.key,buildEnabled:document.getElementById("gh-build")&&!document.getElementById("gh-build").disabled,status:(document.getElementById("gh-status")||{}).textContent||""});})()');
+  await step('downloadUI', '(async()=>{MVVM.app.showView("rtt");await new Promise(r=>setTimeout(r,160));const btn=document.getElementById("gh-download");const tb=document.querySelector("#ide-toolbar [data-cmd=download]");const cmd=MVVM.app.commands.find(c=>c.id==="download");const bd=MVVM.app.commands.find(c=>c.id==="buildDownload");return JSON.stringify({btnExists:!!btn,btnDisabled:btn?btn.disabled:null,btnText:((btn&&btn.textContent)||"").trim(),btnTitle:(btn&&btn.title)||"",toolbar:!!tb,command:!!cmd,cmdKey:cmd&&cmd.key,cmdLabel:cmd&&cmd.label,buildDownloadBtn:!!document.getElementById("gh-build-download"),buildDownloadToolbar:!!document.querySelector("#ide-toolbar [data-cmd=buildDownload]"),buildDownloadCmd:!!bd,buildDownloadKey:bd&&bd.key,buildEnabled:document.getElementById("gh-build")&&!document.getElementById("gh-build").disabled,buildDlbar:!!document.getElementById("build-dlbar"),buildDlbarPct:((document.querySelector("#build-dlbar .gh-dlbar-pct")||{}).textContent||""),status:(document.getElementById("gh-status")||{}).textContent||""});})()');
   await step('download', `(async()=>{
     const sleep = ms => new Promise(r=>setTimeout(r,ms));
     const root = MVVM.rtt.activeRoot();
@@ -661,6 +663,11 @@ async function run(container) {
     cases.lengthMismatch = !gw.verifyOpenocdReadback(baseLog, good, rb).ok;
     fs.writeFileSync(rb, good);
     cases.allPass = gw.verifyOpenocdReadback(baseLog, good, rb).ok;
+    const chunkLog = 'Info : CMSIS-DAP: Interface ready\n'
+      + 'Info : JTAG tap: gd32vf103.cpu tap/device found: 0x1000563d\n'
+      + 'flash erase_sector 0 0 82\nGS_PROGRESS 5 5\nGS_PROGRESS_READ 5 5\n';
+    cases.chunkPass = gw.verifyOpenocdReadback(chunkLog, good, rb, { chunked: true }).ok;
+    cases.chunkNoRead = !gw.verifyOpenocdReadback(chunkLog.replace('GS_PROGRESS_READ 5 5', ''), good, rb, { chunked: true }).ok;
     try { fs.unlinkSync(rb); } catch (_) {}
     try { fs.rmdirSync(tmp); } catch (_) {}
     result.steps.downloadVerify = JSON.stringify(cases);

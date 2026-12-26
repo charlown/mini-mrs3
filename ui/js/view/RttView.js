@@ -319,7 +319,7 @@ class RttView {
     const cls = status === 'success' ? 'is-ok' : status === 'failed' ? 'is-bad'
       : status === 'cancelled' ? 'is-muted' : '';
     const title = status === 'running' ? (dl.stage || '正在下载固件…')
-      : status === 'success' ? '下载完成，目标已复位'
+      : status === 'success' ? (dl.stage || '下载完成，目标已复位')
       : status === 'cancelled' ? '下载已取消' : '下载失败';
     const dur = dl.durationMs !== null && dl.durationMs !== undefined ? ` · ${dl.durationMs} ms` : '';
     const meta = status === 'running' ? `正在烧录 ${dl.bspName || ''}` : `${dl.bspName || ''}${dur}`;

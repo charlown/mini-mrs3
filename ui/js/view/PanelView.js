@@ -29,6 +29,28 @@ class PanelView {
       span.textContent = item.text;
       return span;
     }));
+
+    // 下载时在构建面板顶部展示真实字节百分比进度条（与 GD32 RT-Thread 视图同步）
+    const rtt = this.app.services.rtt;
+    if (rtt && rtt.downloadTask && host && host.parentNode) {
+      const barHost = document.createElement('div');
+      barHost.id = 'build-dlbar-host';
+      barHost.style.margin = '0 0 8px';
+      host.parentNode.insertBefore(barHost, host);
+      rtt.downloadTask.subscribe(dl => {
+        if (!dl || !dl.status) { barHost.innerHTML = ''; return; }
+        const pct = dl.status === 'success' ? 100 : Math.max(0, Math.min(100, Number(dl.progress) || 0));
+        const cls = dl.status === 'success' ? 'is-ok' : dl.status === 'failed' ? 'is-bad'
+          : dl.status === 'cancelled' ? 'is-muted' : '';
+        barHost.innerHTML = `<div class="gh-dlbar ${cls}" id="build-dlbar" data-status="${U.esc(dl.status)}">
+          <div class="gh-dlbar-top">
+            <span class="gh-dlbar-title">${U.icon('download', 13)}<span>${U.esc(dl.stage || '正在下载固件…')}</span><em>${U.esc(dl.bspName || '')}</em></span>
+            <span class="gh-dlbar-pct">${pct}%</span>
+          </div>
+          <div class="gh-dlbar-track"><i style="width:${pct}%"></i></div>
+        </div>`;
+      });
+    }
   }
 
   _bindProblems() {

@@ -23,6 +23,13 @@ const GD_LINK_CLI_SCRIPT = 'gdlinkscript.gdlink';
 const GD_LINK_CLI_HEX = 'gdlink-firmware.hex';
 // OpenOCD dump_image 读回 Flash 的临时文件名（ASCII，位于 BSP 目录，校验后删除）
 const OPENOCD_READBACK = 'gd32vf103-readback.bin';
+// GD32VF103 FMC 起始地址、4 KB 分块与 1 KB 页大小（分块写入以输出真实字节进度）
+const OPENOCD_FLASH_BASE = 0x08000000;
+const OPENOCD_FLASH_CHUNK = 0x1000;
+const OPENOCD_FLASH_SECTOR = 0x400;
+const OPENOCD_FLASH_SCRIPT = 'gd32vf103-flash.tcl';
+const OPENOCD_PROGRESS_WRITE = 'GS_PROGRESS';
+const OPENOCD_PROGRESS_READ = 'GS_PROGRESS_READ';
 
 const BACKEND_LABEL = {
   'gdlink-cli': 'GDLink_CLI（原厂脚本烧录）',
@@ -140,6 +147,7 @@ class RttDownloadGateway {
     this.timer = null;
     this.sequence = 0;
     this.scanTail = '';
+    this.progressTail = '';
     this._finish = null;
     assertImplements(this, IRttDownloadGateway, ['start', 'cancel', 'snapshot']);
   }
@@ -183,10 +191,30 @@ class RttDownloadGateway {
     }
   }
 
-  /** 按 OpenOCD 输出推进阶段（program 的固定阶段标记） */
+  /** 按 OpenOCD 输出推进阶段与真实字节百分比进度 */
   observeOutput(text) {
     if (!this.busy) return;
-    this.scanTail = (this.scanTail + String(text || '')).slice(-2000);
+    const raw = cleanLog(text);
+    this.scanTail = (this.scanTail + raw).slice(-2000);
+    // 分块烧录逐块输出 GS_PROGRESS / GS_PROGRESS_READ，按真实已处理字节数映射百分比：
+    // 启动 8% → 写入完成 70% → 读回完成 98% → 校验通过 100%
+    this.progressTail = (this.progressTail + raw.replace(/\r\n?/g, '\n')).slice(-4096);
+    const lines = this.progressTail.split('\n');
+    this.progressTail = lines.pop() || '';
+    for (const line of lines) {
+      const m = line.match(/GS_PROGRESS(_READ)?\s+(\d+)\s+(\d+)/);
+      if (!m) continue;
+      const done = Number(m[2]);
+      const total = Math.max(1, Number(m[3]));
+      const ratio = Math.max(0, Math.min(1, done / total));
+      if (m[1]) {
+        this.setStage('Flash 读回校验中…', Math.min(99, 70 + Math.round(ratio * 28)));
+        if (ratio >= 1) this.append(`# Flash 读回完成: ${done} B，正在逐字节比对…\n`);
+      } else {
+        this.setStage('擦除并写入 Flash…', Math.min(70, 8 + Math.round(ratio * 62)));
+        if (ratio >= 1) this.append(`# Flash 写入完成: ${done} B\n`);
+      }
+    }
     if (/Programming Started/i.test(this.scanTail)) this.setStage('擦除并写入 Flash…', 45);
     if (/Programming Finished/i.test(this.scanTail)) this.setStage('校验固件…', 78);
     if (/Verified OK/i.test(this.scanTail)) this.setStage('校验通过，Flash 读回比对中…', 90);
@@ -303,6 +331,7 @@ class RttDownloadGateway {
     });
     this.current = task;
     this.scanTail = '';
+    this.progressTail = '';
     this.emit('start', { action: 'download', project: bsp.name, bspId: bsp.id, backend: plan.backend });
 
     let settled = false;
@@ -333,8 +362,9 @@ class RttDownloadGateway {
         task.error = task.verifyError;
         task.stage = '下载失败';
       } else if (code === 0) {
-        // OpenOCD 个别配置会在未完成写入时正常退出，需同时确认写入与校验标记
-        const ocdIncomplete = plan.backend === 'openocd'
+        // OpenOCD 个别配置会在未完成写入时正常退出：分块模式以 Flash 读回强校验为准，
+        // 单次 program 模式需同时确认写入与校验标记
+        const ocdIncomplete = plan.backend === 'openocd' && !task.verified
           && !(task.log.includes('Programming Finished') && task.log.includes('Verified OK'));
         if (ocdIncomplete) {
           task.status = 'failed';
@@ -609,18 +639,61 @@ class RttDownloadGateway {
   }
 
   /**
+   * 生成 4 KB 分块镜像与 OpenOCD Tcl 烧录脚本：
+   * 逐块 write_image / dump_image 并 echo 进度标记，供 UI 显示真实字节百分比与读回校验。
+   */
+  prepareChunkedFlash(bspPath, image) {
+    const total = image.length;
+    const count = Math.ceil(total / OPENOCD_FLASH_CHUNK);
+    const files = [];
+    const readbackFiles = [];
+    const scriptPath = path.join(bspPath, OPENOCD_FLASH_SCRIPT);
+    const lines = [
+      'adapter speed 1000',
+      'init',
+      'halt',
+      `flash erase_sector 0 0 ${Math.ceil(total / OPENOCD_FLASH_SECTOR) - 1}`
+    ];
+    const addrHex = addr => `0x${addr.toString(16).toUpperCase().padStart(8, '0')}`;
+    let done = 0;
+    for (let i = 0; i < count; i++) {
+      const part = image.subarray(i * OPENOCD_FLASH_CHUNK, (i + 1) * OPENOCD_FLASH_CHUNK);
+      const name = `gd32vf103-chunk-${String(i).padStart(2, '0')}.bin`;
+      fs.writeFileSync(path.join(bspPath, name), part);
+      files.push(path.join(bspPath, name));
+      readbackFiles.push(path.join(bspPath, `gd32vf103-rb-${String(i).padStart(2, '0')}.bin`));
+      lines.push(`flash write_image ${name} ${addrHex(OPENOCD_FLASH_BASE + i * OPENOCD_FLASH_CHUNK)} bin`);
+      done += part.length;
+      lines.push(`echo "${OPENOCD_PROGRESS_WRITE} ${done} ${total}"`);
+    }
+    done = 0;
+    for (let i = 0; i < count; i++) {
+      const len = Math.min(OPENOCD_FLASH_CHUNK, total - i * OPENOCD_FLASH_CHUNK);
+      const rbName = `gd32vf103-rb-${String(i).padStart(2, '0')}.bin`;
+      lines.push(`dump_image ${rbName} ${addrHex(OPENOCD_FLASH_BASE + i * OPENOCD_FLASH_CHUNK)} ${len}`);
+      done += len;
+      lines.push(`echo "${OPENOCD_PROGRESS_READ} ${done} ${total}"`);
+    }
+    lines.push('reset', 'exit');
+    fs.writeFileSync(scriptPath, lines.join('\n') + '\n', 'ascii');
+    return { scriptPath, files, readbackFiles, total };
+  }
+
+  /**
    * OpenOCD 标准 CMSIS-DAP 烧录（GD32VF103 走 interface/cmsis-dap.cfg + target/gd32vf103.cfg）。
    * cwd 固定在 BSP 目录，使用相对文件名，避免中文/空格路径在 Tcl 中的转义问题。
    * 部分定制目标配置末尾自带 init，因此 gdb/tcl/telnet port 必须在 -f 之前设置。
-   * 写入后强制 dump_image 读回 Flash 与 rtthread.bin 逐字节比对，确认真实写入。
+   * GD32VF103 按 4 KB 分块写入/读回并输出真实字节进度；写后强制读回 Flash 逐字节比对，确认真实写入。
    */
   startOpenocd(bspPath, target, task, finish) {
     const binPath = path.join(bspPath, 'rtthread.bin');
     const readbackPath = path.join(bspPath, OPENOCD_READBACK);
     const commands = target.commands && target.commands.length
       ? target.commands : ['program {rtthread.elf} verify reset exit'];
-    const verifyReadback = commands.some(c => String(c).includes('{readback}'));
+    const chunked = commands.some(c => String(c).includes('{chunkedFlashVerify}'));
+    const verifyReadback = chunked || commands.some(c => String(c).includes('{readback}'));
     let image = null;
+    let prepared = null;
     if (verifyReadback) {
       if (!exists(binPath)) {
         task.verifyError = '未找到 rtthread.bin，无法执行 Flash 读回校验（请先编译该 BSP）';
@@ -634,6 +707,7 @@ class RttDownloadGateway {
         finish(1, null, null);
         return;
       }
+      if (chunked) prepared = this.prepareChunkedFlash(bspPath, image);
     }
     const args = [
       '-s', slash(target.scripts),
@@ -643,20 +717,42 @@ class RttDownloadGateway {
     ];
     if (target.interface) args.push('-f', slash(target.interface));
     args.push('-f', slash(target.config));
-    for (const cmd of commands) {
-      args.push('-c', String(cmd)
-        .replace(/\{readback\}/g, OPENOCD_READBACK)
-        .replace(/\{imageSize\}/g, image ? String(image.length) : '0'));
+    if (prepared) {
+      args.push('-f', slash(prepared.scriptPath));
+    } else {
+      for (const cmd of commands) {
+        args.push('-c', String(cmd)
+          .replace(/\{readback\}/g, OPENOCD_READBACK)
+          .replace(/\{imageSize\}/g, image ? String(image.length) : '0'));
+      }
     }
     this.append(`$ openocd ${args.join(' ')}\n# cwd: ${slash(bspPath)}\n\n`);
     let child = null;
     let settled = false;
+    const cleanup = () => {
+      removeQuiet(readbackPath);
+      if (prepared) {
+        for (const p of prepared.files) removeQuiet(p);
+        for (const p of prepared.readbackFiles) removeQuiet(p);
+        removeQuiet(prepared.scriptPath);
+      }
+    };
     const done = (code, signal, spawnError) => {
       if (settled) return;
       settled = true;
       let verify = { ok: true, reason: '' };
       if (!spawnError && !task.cancelRequested && !task.timedOut && verifyReadback) {
-        verify = this.verifyOpenocdReadback(task.log, image, readbackPath);
+        if (prepared) {
+          const parts = [];
+          for (const p of prepared.readbackFiles) {
+            if (!exists(p)) break;
+            parts.push(fs.readFileSync(p));
+          }
+          fs.writeFileSync(readbackPath, Buffer.concat(parts));
+          verify = this.verifyOpenocdReadback(task.log, image, readbackPath, { chunked: true });
+        } else {
+          verify = this.verifyOpenocdReadback(task.log, image, readbackPath);
+        }
       }
       if (verify.ok) {
         if (verifyReadback) {
@@ -669,7 +765,7 @@ class RttDownloadGateway {
         task.verifyError = verify.reason;
         this.append(`\n[Flash 读回校验失败] ${verify.reason}\n`);
       }
-      removeQuiet(readbackPath);
+      cleanup();
       finish(verify.ok ? code : 1, signal, spawnError);
     };
     try {
@@ -692,9 +788,9 @@ class RttDownloadGateway {
 
   /**
    * 校验 OpenOCD 输出与 Flash 读回内容，确认 USB 探针通信与真实写入同时成立。
-   * 仅凭 "Programming Finished / Verified OK" 文本不足以证明发生了真实 USB 事务。
+   * 仅凭文本标记不足以证明发生了真实 USB 事务，必须同时核对逐块进度标记与读回内容。
    */
-  verifyOpenocdReadback(logText, image, readbackPath) {
+  verifyOpenocdReadback(logText, image, readbackPath, opts = {}) {
     const text = cleanLog(logText);
     if (!/CMSIS-DAP:\s*Interface ready/i.test(text)) {
       return { ok: false, reason: 'CMSIS-DAP 探针未就绪（未检测到 USB 通信）：请检查 GD-Link 与 USB Packet Viewer 串接、USB 连接与驱动' };
@@ -702,11 +798,21 @@ class RttDownloadGateway {
     if (!/JTAG tap:\s*gd32vf103\.cpu tap\/device found/i.test(text)) {
       return { ok: false, reason: '未识别 GD32VF103 RISC-V 调试目标（JTAG tap 未找到）：请检查 JTAG 连线与目标板供电' };
     }
-    if (!/Programming Started/i.test(text) || !/Programming Finished/i.test(text)) {
-      return { ok: false, reason: 'OpenOCD 未报告 Flash 写入完成：请检查目标芯片 Flash 状态与写保护' };
-    }
-    if (!/Verified OK/i.test(text)) {
-      return { ok: false, reason: 'OpenOCD 固件校验未通过：Flash 内容与镜像不一致' };
+    if (opts && opts.chunked) {
+      const doneMark = `${image.length} ${image.length}`;
+      if (!text.includes(`${OPENOCD_PROGRESS_WRITE} ${doneMark}`)) {
+        return { ok: false, reason: 'OpenOCD 未报告全部分块写入完成：请检查目标芯片 Flash 状态与写保护' };
+      }
+      if (!text.includes(`${OPENOCD_PROGRESS_READ} ${doneMark}`)) {
+        return { ok: false, reason: 'OpenOCD 未报告全部分块读回完成：无法确认真实写入' };
+      }
+    } else {
+      if (!/Programming Started/i.test(text) || !/Programming Finished/i.test(text)) {
+        return { ok: false, reason: 'OpenOCD 未报告 Flash 写入完成：请检查目标芯片 Flash 状态与写保护' };
+      }
+      if (!/Verified OK/i.test(text)) {
+        return { ok: false, reason: 'OpenOCD 固件校验未通过：Flash 内容与镜像不一致' };
+      }
     }
     if (!exists(readbackPath)) {
       return { ok: false, reason: `Flash 读回文件未生成（${OPENOCD_READBACK}），无法确认真实写入` };

@@ -54,10 +54,10 @@ class Gd32ToolchainSelector {
     return /^gd32vf103/.test(String(bsp.series || '').toLowerCase()) ? 'interface/cmsis-dap.cfg' : null;
   }
 
-  /** OpenOCD 烧录命令：RISC-V 需先设速 + init + halt，写入后读回 Flash 逐字节校验，杜绝"假成功" */
+  /** OpenOCD 烧录策略：GD32VF103 按块写入并逐块读回，输出真实字节进度并逐字节校验 */
   openocdProgramCommands(bsp) {
     if (bsp && /^gd32vf103/.test(String(bsp.series || '').toLowerCase())) {
-      return ['adapter speed 1000; init; halt; program {rtthread.elf} verify; dump_image {readback} 0x08000000 {imageSize}; reset; exit'];
+      return ['{chunkedFlashVerify}'];
     }
     return ['program {rtthread.elf} verify reset exit'];
   }
