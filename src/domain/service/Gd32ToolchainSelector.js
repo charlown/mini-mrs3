@@ -39,12 +39,27 @@ class Gd32ToolchainSelector {
     return [];
   }
 
-  /** OpenOCD 目标配置名（GD-Link / CMSIS-DAP） */
+  /** OpenOCD 目标配置名：GD32VF103 使用上游标准配置，其余沿用 GigaDevice 定制配置 */
   openocdTargetName(bsp) {
     if (!bsp) return null;
     let series = String(bsp.series || '').toLowerCase();
     if (series === 'gd32vf103v') series = 'gd32vf103';
-    return series ? `openocd_gdlink_${series}.cfg` : null;
+    if (!series) return null;
+    return /^gd32vf103/.test(series) ? 'gd32vf103.cfg' : `openocd_gdlink_${series}.cfg`;
+  }
+
+  /** OpenOCD 接口配置名：GD32VF103 使用标准 CMSIS-DAP v1（HID），无需任何 GD-Link 原厂 DLL */
+  openocdInterfaceName(bsp) {
+    if (!bsp) return null;
+    return /^gd32vf103/.test(String(bsp.series || '').toLowerCase()) ? 'interface/cmsis-dap.cfg' : null;
+  }
+
+  /** OpenOCD 烧录命令：RISC-V 需先设速 + init + halt，才能访问 GD32VF103 FMC 寄存器 */
+  openocdProgramCommands(bsp) {
+    if (bsp && /^gd32vf103/.test(String(bsp.series || '').toLowerCase())) {
+      return ['adapter speed 1000; init; halt; program {rtthread.elf} verify reset exit'];
+    }
+    return ['program {rtthread.elf} verify reset exit'];
   }
 
   /**
@@ -109,13 +124,13 @@ class Gd32ToolchainSelector {
     ];
   }
 
-  /** 下载后端策略：auto 对 RISC-V GD32VF103 优先原厂 GDLink_CLI 脚本烧录，其次 GD-Link GDB Server / OpenOCD */
+  /** 下载后端策略：auto 优先 OpenOCD 标准 CMSIS-DAP（不依赖 GD-Link 原厂 DLL/CLI），原厂后端仅作兼容回退 */
   downloadBackend(bsp, config = {}) {
     const pref = String(config.downloadBackend || 'auto').toLowerCase();
     if (pref === 'gdlink-cli') return 'gdlink-cli';
     if (pref === 'gdlink' || pref === 'gdlink-gdb-server') return 'gdlink-gdb-server';
     if (pref === 'openocd') return 'openocd';
-    if (bsp && bsp.arch === 'risc-v' && this.gdLinkPartNo(bsp, config)) return 'gdlink-cli';
+    if (bsp && /^gd32vf103/.test(String(bsp.series || '').toLowerCase())) return 'openocd';
     return this.gdLinkPartNo(bsp, config) ? 'gdlink-gdb-server' : 'openocd';
   }
 }

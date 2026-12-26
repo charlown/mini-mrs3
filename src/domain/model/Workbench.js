@@ -27,7 +27,7 @@ const DEFAULT_CONFIG = Object.freeze({
   clangdEnabled: true,
   clangdPath: '',
   clangdArgs: '',
-  // 固件下载后端：auto（RISC-V 优先 GDLink_CLI 脚本烧录，其余优先 GD-Link GDB Server）/ gdlink-cli / gdlink / openocd
+  // 固件下载后端：auto（优先 OpenOCD 标准 CMSIS-DAP，无需 GD-Link 原厂 DLL）/ openocd / gdlink-cli / gdlink
   downloadBackend: 'auto',
   // 可选：手动指定 GD-Link 芯片型号（留空按 BSP 自动推断）
   gdLinkDevice: ''

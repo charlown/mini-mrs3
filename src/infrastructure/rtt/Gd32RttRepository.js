@@ -191,7 +191,7 @@ class Gd32RttRepository {
       dir: slash(path.dirname(gdlinkExe)),
       ready: exists(gdlinkExe) && exists(path.join(path.dirname(gdlinkExe), 'GDLink.dll'))
     };
-    // GDLink_CLI.exe：GD32EmbeddedBuilder 原厂命令行烧录器（RISC-V 下载首选）
+    // GDLink_CLI.exe：GD32EmbeddedBuilder 原厂命令行烧录器（仅作兼容回退）
     const cliExe = path.join(debuggerRoot, 'GDLinkGDBServer', 'GDLink_CLI.exe');
     const gdlinkCli = {
       exe: exists(cliExe) ? slash(cliExe) : null,
@@ -218,16 +218,22 @@ class Gd32RttRepository {
     }).toDTO();
   }
 
-  /** 解析指定 BSP 的 GD-Link OpenOCD 目标配置 */
+  /** 解析指定 BSP 的 OpenOCD 接口/目标配置（GD32VF103 走标准 CMSIS-DAP + 上游配置） */
   resolveOpenocdTarget(bsp, env) {
     const e = env || this.scan();
     if (!e.openocd || !e.openocd.exe || !e.openocd.scripts) return null;
     const name = this.selector.openocdTargetName(bsp);
     if (!name) return null;
     const config = path.join(e.openocd.scripts, 'target', name);
-    return exists(config)
-      ? { exe: e.openocd.exe, scripts: e.openocd.scripts, config: slash(config) }
-      : null;
+    if (!exists(config)) return null;
+    const interfaceName = this.selector.openocdInterfaceName(bsp);
+    const interfaceCfg = interfaceName ? path.join(e.openocd.scripts, interfaceName) : null;
+    if (interfaceCfg && !exists(interfaceCfg)) return null;
+    return {
+      exe: e.openocd.exe, scripts: e.openocd.scripts, config: slash(config),
+      interface: interfaceCfg ? slash(interfaceCfg) : null,
+      commands: this.selector.openocdProgramCommands(bsp)
+    };
   }
 
   /** 解析工作区内的 GD-Link GDB Server */

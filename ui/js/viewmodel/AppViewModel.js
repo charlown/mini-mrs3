@@ -375,7 +375,7 @@ class AppViewModel extends ViewModel {
   showShortcuts() {
     const rows = [
       ['F7', '编译当前 GD32 BSP (SCons)'],
-      ['F8', '下载固件到芯片（RISC-V 使用 GDLink_CLI 原厂脚本，兼容 GDB Server / OpenOCD）'],
+      ['F8', '下载固件到芯片（OpenOCD 标准 CMSIS-DAP，兼容原厂 GDB Server / CLI）'],
       ['Ctrl + F8', '编译并下载当前 GD32 BSP'],
       ['F5', '启动调试；调试暂停时继续运行'],
       ['F6', '暂停调试（中断正在运行的目标）'],

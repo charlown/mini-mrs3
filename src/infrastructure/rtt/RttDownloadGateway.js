@@ -1,5 +1,5 @@
 // -*- coding: utf-8 -*-
-/* 基础设施：GD32 固件下载网关（GDLink_CLI 原厂脚本烧录 / GD-Link GDB Server + GDB/MI / OpenOCD） */
+/* 基础设施：GD32 固件下载网关（OpenOCD 标准 CMSIS-DAP / GDLink_CLI 原厂脚本 / GD-Link GDB Server + GDB/MI） */
 'use strict';
 
 const fs = require('fs');
@@ -227,7 +227,7 @@ class RttDownloadGateway {
     return null;
   }
 
-  /** 决定下载后端：优先按配置，任一后端不可用时按原厂 CLI -> GDB Server -> OpenOCD 回退 */
+  /** 决定下载后端：优先 OpenOCD 标准 CMSIS-DAP，用户显式选择原厂后端时再按 CLI -> GDB Server -> OpenOCD 回退 */
   plan(bsp, environment, config) {
     const requested = this.selector.downloadBackend(bsp, config);
     const device = this.selector.gdLinkPartNo(bsp, config);
@@ -246,25 +246,25 @@ class RttDownloadGateway {
 
     if (requested === 'gdlink-cli') {
       if (cliReady) return { backend: 'gdlink-cli', cli, device, objcopy };
+      if (ocdReady) return {
+        backend: 'openocd', target,
+        note: '# GDLink_CLI 或 objcopy 不可用，已自动回退 OpenOCD 标准 CMSIS-DAP\n'
+      };
       if (gdlinkReady) return {
         backend: 'gdlink-gdb-server', server: gdlink, device, gdb,
         note: '# GDLink_CLI 或 objcopy 不可用，已自动回退 GD-Link GDB Server\n'
-      };
-      if (ocdReady) return {
-        backend: 'openocd', target,
-        note: '# GDLink_CLI 或 objcopy 不可用，已自动回退 OpenOCD\n'
       };
       return { backend: 'gdlink-cli', error: '未找到可用的 GDLink_CLI.exe（含 GDLink.dll）、objcopy 或芯片型号' };
     }
     if (requested === 'gdlink-gdb-server') {
       if (gdlinkReady) return { backend: 'gdlink-gdb-server', server: gdlink, device, gdb };
+      if (ocdReady) return {
+        backend: 'openocd', target,
+        note: '# GD-Link GDB Server 不可用，已自动回退 OpenOCD 标准 CMSIS-DAP\n'
+      };
       if (cliReady) return {
         backend: 'gdlink-cli', cli, device, objcopy,
         note: '# GD-Link GDB Server 不可用，已自动回退 GDLink_CLI 原厂脚本烧录\n'
-      };
-      if (ocdReady) return {
-        backend: 'openocd', target,
-        note: '# GD-Link GDB Server 不可用，已自动回退 OpenOCD\n'
       };
       return { backend: 'gdlink-gdb-server', error: '未找到可用的 GD-Link GDB Server（含 GDLink.dll）、芯片型号或匹配 GDB' };
     }
@@ -277,7 +277,7 @@ class RttDownloadGateway {
       backend: 'gdlink-cli', cli, device, objcopy,
       note: '# OpenOCD 与 GDB Server 不可用，已自动使用 GDLink_CLI 原厂脚本烧录\n'
     };
-    return { backend: 'openocd', error: `未找到 ${bsp.name} 对应的 GD-Link OpenOCD 配置或 GD-Link 下载工具` };
+    return { backend: 'openocd', error: `未找到 ${bsp.name} 对应的 OpenOCD CMSIS-DAP 配置或 GD-Link 下载工具` };
   }
 
   start(bsp, environment) {
@@ -295,7 +295,7 @@ class RttDownloadGateway {
       flashSize: exists(binPath) ? fs.statSync(binPath).size : null,
       status: 'running', startedAt: new Date().toISOString(),
       stage: plan.backend === 'gdlink-cli' ? '准备 GDLink_CLI 烧录脚本…'
-        : (plan.backend === 'gdlink-gdb-server' ? '连接 GD-Link GDB Server…' : '连接 GD-Link 探针…'),
+        : (plan.backend === 'gdlink-gdb-server' ? '连接 GD-Link GDB Server…' : '连接 CMSIS-DAP 探针…'),
       progress: 8, backend: plan.backend
     });
     this.current = task;
@@ -325,10 +325,19 @@ class RttDownloadGateway {
         task.error = '下载已取消';
         task.stage = '下载已取消';
       } else if (code === 0) {
-        task.status = 'success';
-        task.error = null;
-        task.stage = '下载完成，目标已启动';
-        task.progress = 100;
+        // OpenOCD 个别配置会在未完成写入时正常退出，需同时确认写入与校验标记
+        const ocdIncomplete = plan.backend === 'openocd'
+          && !(task.log.includes('Programming Finished') && task.log.includes('Verified OK'));
+        if (ocdIncomplete) {
+          task.status = 'failed';
+          task.error = summarizeOpenocdFailure(task.log, 'OpenOCD 未报告 Flash 写入完成与校验通过');
+          task.stage = '下载失败';
+        } else {
+          task.status = 'success';
+          task.error = null;
+          task.stage = '下载完成，目标已启动';
+          task.progress = 100;
+        }
       } else {
         task.status = 'failed';
         task.error = (task.timedOut && task.error)
@@ -591,19 +600,24 @@ class RttDownloadGateway {
     launchGdb().catch(err => { if (!settled) fail(err); });
   }
 
-  /** OpenOCD 兼容回退（program rtthread.elf verify reset exit） */
+  /**
+   * OpenOCD 标准 CMSIS-DAP 烧录（GD32VF103 走 interface/cmsis-dap.cfg + target/gd32vf103.cfg）。
+   * cwd 固定在 BSP 目录，使用相对文件名，避免中文/空格路径在 Tcl 中的转义问题。
+   * 部分定制目标配置末尾自带 init，因此 gdb/tcl/telnet port 必须在 -f 之前设置。
+   */
   startOpenocd(bspPath, target, task, finish) {
-    // cwd 固定在 BSP 目录，使用相对文件名，避免中文/空格路径在 Tcl 中的转义问题。
-    // RISC-V 目标配置（如 openocd_gdlink_gd32vf103.cfg）末尾自带 init，
-    // 因此 gdb/tcl/telnet port 必须在 -f 之前设置，否则报 "must be used before 'init'"。
     const args = [
       '-s', slash(target.scripts),
       '-c', 'gdb port disabled',
       '-c', 'tcl port disabled',
-      '-c', 'telnet port disabled',
-      '-f', slash(target.config),
-      '-c', 'program {rtthread.elf} verify reset exit'
+      '-c', 'telnet port disabled'
     ];
+    if (target.interface) args.push('-f', slash(target.interface));
+    args.push('-f', slash(target.config));
+    for (const cmd of (target.commands && target.commands.length ? target.commands : ['program {rtthread.elf} verify reset exit'])) {
+      args.push('-c', cmd);
+    }
+    if (task.flashSize && !task.loadSize) task.loadSize = task.flashSize;
     this.append(`$ openocd ${args.join(' ')}\n# cwd: ${slash(bspPath)}\n\n`);
     let child = null;
     let settled = false;

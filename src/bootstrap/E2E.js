@@ -137,14 +137,14 @@ async function run(container) {
   await step('riscvDownloadGdlink', `(async()=>{
     const root = MVVM.rtt.activeRoot();
     const env = await api.rttEnvironment({ root });
-    const ready = !!((env.gdlinkCli && env.gdlinkCli.ready) || (env.gdlinkGdbServer && env.gdlinkGdbServer.ready)) && env.reachable;
+    const ready = !!(env.openocd && env.openocd.exe && env.openocd.scripts) && env.reachable;
     MVVM.rtt.selectBsp('risc-v/gd32vf103r-start');
     await new Promise(r=>setTimeout(r,150));
     let snap = null;
     if (ready) {
       await api.rttDownload({ bspId: 'risc-v/gd32vf103r-start', root });
       snap = await api.rttDownloadSnapshot();
-      for (let i=0; i<180 && snap && snap.status==='running'; i++) {
+      for (let i=0; i<240 && snap && snap.status==='running'; i++) {
         await new Promise(r=>setTimeout(r,500));
         snap = await api.rttDownloadSnapshot();
       }
@@ -152,7 +152,7 @@ async function run(container) {
     MVVM.rtt.selectBsp('arm/gd32103c-eval');
     await new Promise(r=>setTimeout(r,120));
     const log = (snap && snap.log) || '';
-    return JSON.stringify({ ready, status: snap && snap.status, backend: snap && snap.backend, error: (snap && snap.error) || '', ms: snap && snap.durationMs, flashSize: snap && snap.flashSize, loadSize: snap && snap.loadSize, bspPinned: log.includes('# 指定 BSP: gd32vf103r-start'), hasDownloadOk: log.includes('Download Successfully') || log.includes('Loading binary file'), hasCliScript: log.includes('gdlinkscript.gdlink'), hasPacketError: log.includes('Ignoring packet error'), settingsBackend: (MVVM.app.config() || {}).downloadBackend || 'auto' });
+    return JSON.stringify({ ready, status: snap && snap.status, backend: snap && snap.backend, error: (snap && snap.error) || '', ms: snap && snap.durationMs, flashSize: snap && snap.flashSize, loadSize: snap && snap.loadSize, bspPinned: log.includes('# 指定 BSP: gd32vf103r-start'), hasDownloadOk: log.includes('Programming Finished') && log.includes('Verified OK'), hasCmsisDap: log.includes('CMSIS-DAP: Interface ready'), hasCliScript: log.includes('gdlinkscript.gdlink'), hasPacketError: log.includes('Ignoring packet error'), settingsBackend: (MVVM.app.config() || {}).downloadBackend || 'auto' });
   })()`);
   await step('riscvBuildDownload', `(async()=>{
     MVVM.rtt.selectBsp('risc-v/gd32vf103r-start');
@@ -164,7 +164,7 @@ async function run(container) {
     const buildTask = MVVM.rtt.task();
     MVVM.rtt.selectBsp('arm/gd32103c-eval');
     await new Promise(r=>setTimeout(r,120));
-    return JSON.stringify({ ok: res && res.ok, status: snap && snap.status, backend: snap && snap.backend, bspId: snap && snap.bspId, buildStatus: buildTask && buildTask.status, flashSize: snap && snap.flashSize, loadSize: snap && snap.loadSize, hasDownloadOk: log.includes('Download Successfully') || log.includes('Loading binary file'), hasCliScript: log.includes('gdlinkscript.gdlink'), hasPacketError: log.includes('Ignoring packet error'), error: (snap && snap.error) || (res && res.error) || '' });
+    return JSON.stringify({ ok: res && res.ok, status: snap && snap.status, backend: snap && snap.backend, bspId: snap && snap.bspId, buildStatus: buildTask && buildTask.status, flashSize: snap && snap.flashSize, loadSize: snap && snap.loadSize, hasDownloadOk: log.includes('Programming Finished') && log.includes('Verified OK'), hasCmsisDap: log.includes('CMSIS-DAP: Interface ready'), hasCliScript: log.includes('gdlinkscript.gdlink'), hasPacketError: log.includes('Ignoring packet error'), error: (snap && snap.error) || (res && res.error) || '' });
   })()`);
   await step('downloadUI', '(async()=>{MVVM.app.showView("rtt");await new Promise(r=>setTimeout(r,160));const btn=document.getElementById("gh-download");const tb=document.querySelector("#ide-toolbar [data-cmd=download]");const cmd=MVVM.app.commands.find(c=>c.id==="download");const bd=MVVM.app.commands.find(c=>c.id==="buildDownload");return JSON.stringify({btnExists:!!btn,btnDisabled:btn?btn.disabled:null,btnText:((btn&&btn.textContent)||"").trim(),btnTitle:(btn&&btn.title)||"",toolbar:!!tb,command:!!cmd,cmdKey:cmd&&cmd.key,cmdLabel:cmd&&cmd.label,buildDownloadBtn:!!document.getElementById("gh-build-download"),buildDownloadToolbar:!!document.querySelector("#ide-toolbar [data-cmd=buildDownload]"),buildDownloadCmd:!!bd,buildDownloadKey:bd&&bd.key,buildEnabled:document.getElementById("gh-build")&&!document.getElementById("gh-build").disabled,status:(document.getElementById("gh-status")||{}).textContent||""});})()');
   await step('download', `(async()=>{

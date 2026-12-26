@@ -105,7 +105,7 @@ class RttBuildTask {
   }
 }
 
-/** 固件下载（烧录）任务快照（GDLink_CLI / GD-Link GDB Server / OpenOCD） */
+/** 固件下载（烧录）任务快照（OpenOCD 标准 CMSIS-DAP / GDLink_CLI / GD-Link GDB Server） */
 class RttDownloadTask {
   constructor({
     id, bspId, bspName, bspPath = null, elf, status, startedAt, finishedAt = null, durationMs = null,
