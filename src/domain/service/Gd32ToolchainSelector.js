@@ -5,6 +5,14 @@
 const C23_BOOL_CONFLICT_SERIES = new Set(['gd32f10x', 'gd32f20x', 'gd32f3x0']);
 // GD32VF103 系列为 128 KB Flash，RT-Thread 默认 BSP 的 -O0 且未开启函数/数据段分离会溢出
 const SMALL_FLASH_RISCV_BOARD = /^gd32vf103/i;
+// GD-Link GDB Server -device 参数支持的芯片型号（仅列确定可映射的 BSP 系列）
+const GD_LINK_PART_NO_BY_PREFIX = [
+  ['gd32vf103r', 'GD32VF103RBT6'],
+  ['gd32vf103v', 'GD32VF103VBT6'],
+  ['gd32vf103c', 'GD32VF103CBT6'],
+  ['gd32vf103t', 'GD32VF103TBU6'],
+  ['gd32vf103', 'GD32VF103RBT6']
+];
 
 class Gd32ToolchainSelector {
   /** 选择编译器/GDB 来源（严格限定工作区 toolchain 内的 key） */
@@ -54,6 +62,32 @@ class Gd32ToolchainSelector {
     if (!text.includes('-ffunction-sections')) flags.push('-ffunction-sections');
     if (!text.includes('-fdata-sections')) flags.push('-fdata-sections');
     return flags;
+  }
+
+  /** GD-Link GDB Server 的 -device 型号：用户显式配置优先，其次按 BSP 名称推断 */
+  gdLinkPartNo(bsp, config = {}) {
+    const explicit = String(config.gdLinkDevice || '').trim().toUpperCase();
+    if (/^GD32[A-Z0-9]+$/.test(explicit)) return explicit;
+    if (!bsp) return null;
+    const key = String(bsp.name || '').toLowerCase() || String(bsp.series || '').toLowerCase();
+    for (const [prefix, partNo] of GD_LINK_PART_NO_BY_PREFIX) {
+      if (key.startsWith(prefix)) return partNo;
+    }
+    return null;
+  }
+
+  /** GD-Link GDB Server 启动参数（RISC-V GD32VF103 使用 JTAG，其余默认 SWD） */
+  gdLinkServerArgs(bsp, device) {
+    if (!device) return [];
+    return ['-device', device, '-speed', '500', '-if', bsp && bsp.arch === 'risc-v' ? 'jtag' : 'swd'];
+  }
+
+  /** 下载后端策略：auto 对可识别 GD-Link 型号的 BSP 优先 GD-Link GDB Server，否则 OpenOCD */
+  downloadBackend(bsp, config = {}) {
+    const pref = String(config.downloadBackend || 'auto').toLowerCase();
+    if (pref === 'gdlink' || pref === 'gdlink-gdb-server') return 'gdlink-gdb-server';
+    if (pref === 'openocd') return 'openocd';
+    return this.gdLinkPartNo(bsp, config) ? 'gdlink-gdb-server' : 'openocd';
   }
 }
 

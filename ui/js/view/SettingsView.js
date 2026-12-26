@@ -110,6 +110,7 @@ class SettingsView {
         ${this._row('显示行号', `<input type="checkbox" id="set-showLineNumbers"${c.showLineNumbers !== false ? ' checked' : ''}>`)}
         ${this._row('自动保存', `<select id="set-autoSave"><option value="off"${c.autoSave === 'off' ? ' selected' : ''}>关闭</option><option value="afterDelay"${c.autoSave === 'afterDelay' ? ' selected' : ''}>延迟保存</option><option value="onFocusChange"${c.autoSave === 'onFocusChange' ? ' selected' : ''}>切换标签时保存</option></select>`)}
         ${this._row('自动保存延迟(ms)', `<input type="number" id="set-autoSaveDelay" min="300" step="100" value="${c.autoSaveDelay || 1000}">`)}
+        ${this._row('下载后端', `<select id="set-downloadBackend"><option value="auto"${c.downloadBackend !== 'gdlink' && c.downloadBackend !== 'openocd' ? ' selected' : ''}>自动（优先 GD-Link GDB Server）</option><option value="gdlink"${c.downloadBackend === 'gdlink' ? ' selected' : ''}>GD-Link GDB Server</option><option value="openocd"${c.downloadBackend === 'openocd' ? ' selected' : ''}>OpenOCD</option></select>`)}
       </div>
       ${this._lspHtml(c)}
       <div class="settings-header">GD32 RT-Thread 环境</div>
@@ -118,6 +119,7 @@ class SettingsView {
         <div>GD32 BSP: ${U.esc(String(bsps.length))} 个（Arm ${U.esc(String(armCount))} / RISC-V ${U.esc(String(riscvCount))}）</div>
         <div>SCons: ${env.scons && env.scons.ready ? `内置 v${U.esc(env.scons.version)}` : '未找到'}</div>
         <div>OpenOCD: ${U.esc((env.openocd && env.openocd.exe) || '-')}</div>
+        <div>GD-Link GDB Server: ${U.esc((env.gdlinkGdbServer && env.gdlinkGdbServer.exe) || '-')}</div>
         <div>Python: ${U.esc(env.python || '-')}</div>
         <div class="settings-tc-title">编译器与调试器（取自当前工作区 toolchain/ 与 debugger/，不使用内置）</div>
         <div class="settings-tc-list">${tcRows}</div>
@@ -148,6 +150,7 @@ class SettingsView {
     bind('showLineNumbers', 'showLineNumbers');
     bind('autoSave', 'autoSave');
     bind('autoSaveDelay', 'autoSaveDelay', el => Math.max(300, Number(el.value) || 1000));
+    bind('downloadBackend', 'downloadBackend');
     const shortcutsBtn = document.getElementById('set-shortcuts');
     if (shortcutsBtn) shortcutsBtn.onclick = () => this.app.showShortcuts();
     this._bindLspControls();

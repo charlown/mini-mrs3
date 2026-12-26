@@ -571,7 +571,7 @@ class RttViewModel extends ViewModel {
     return r;
   }
 
-  /** 下载（烧录）所选 BSP 的 rtthread.elf 到 GD32 Flash（OpenOCD + GD-Link / CMSIS-DAP） */
+  /** 下载（烧录）所选 BSP 的 rtthread.elf 到 GD32 Flash（GD-Link GDB Server / OpenOCD） */
   async download() {
     const id = this.selectedBspId();
     if (!id) { this.app.overlay.toast('请先选择一个 GD32 BSP', 'warning'); return null; }

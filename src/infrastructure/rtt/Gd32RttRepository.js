@@ -55,7 +55,7 @@ class Gd32RttRepository {
   constructor({ userDir } = {}) {
     this.userDir = userDir || '';
     this.selector = new Gd32ToolchainSelector();
-    assertImplements(this, IGd32RttRepository, ['scan', 'resolveOpenocdTarget', 'defaultRoot', 'defaultRttRoot']);
+    assertImplements(this, IGd32RttRepository, ['scan', 'resolveOpenocdTarget', 'resolveGdLinkGdbServer', 'defaultRoot', 'defaultRttRoot']);
   }
 
   defaultRoot() { return tcEnv.defaultWorkspaceRoot(); }
@@ -184,7 +184,14 @@ class Gd32RttRepository {
       scripts: isDir(ocdScripts) ? slash(ocdScripts) : null,
       source: exists(ocdExe) ? 'gd32-develop/debugger/OpenOCD' : null
     };
-    if (!openocd.exe) errors.push('未找到 GD32 OpenOCD（调试不可用）');
+    // GD-Link GDB Server（原厂 GDB Server，可直接通过 GDB/MI 烧录，绕开 OpenOCD）
+    const gdlinkExe = path.join(debuggerRoot, 'GDLinkGDBServer', 'GDLinkGDBServer.exe');
+    const gdlinkGdbServer = {
+      exe: exists(gdlinkExe) ? slash(gdlinkExe) : null,
+      dir: slash(path.dirname(gdlinkExe)),
+      ready: exists(gdlinkExe) && exists(path.join(path.dirname(gdlinkExe), 'GDLink.dll'))
+    };
+    if (!openocd.exe && !gdlinkGdbServer.ready) errors.push('未找到 GD32 OpenOCD 或 GD-Link GDB Server（下载/调试不可用）');
 
     // 内置 SCons：依次查找外置 vendor/scons（exe 同级/上级、应用根、工作区等），
     // 仍缺失时从随应用分发的离线压缩包按需解压到用户目录（便携 exe 无需额外拷贝 vendor/scons）
@@ -198,7 +205,7 @@ class Gd32RttRepository {
 
     return new Gd32RttEnvironment({
       root, rttRoot: rtt, rttVersion: this.readRttVersion(rtt), reachable: isDir(root) && ready,
-      toolchainDir: env.toolchainDir, toolchains, debuggers, bsps, openocd, scons, python, errors
+      toolchainDir: env.toolchainDir, toolchains, debuggers, bsps, openocd, gdlinkGdbServer, scons, python, errors
     }).toDTO();
   }
 
@@ -212,6 +219,13 @@ class Gd32RttRepository {
     return exists(config)
       ? { exe: e.openocd.exe, scripts: e.openocd.scripts, config: slash(config) }
       : null;
+  }
+
+  /** 解析工作区内的 GD-Link GDB Server */
+  resolveGdLinkGdbServer(env) {
+    const e = env || this.scan();
+    const s = e.gdlinkGdbServer;
+    return s && s.ready ? { exe: s.exe, dir: s.dir } : null;
   }
 }
 

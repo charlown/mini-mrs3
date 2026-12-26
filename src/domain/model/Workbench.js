@@ -26,7 +26,11 @@ const DEFAULT_CONFIG = Object.freeze({
   // clangd 插件（C/C++ 语言服务）
   clangdEnabled: true,
   clangdPath: '',
-  clangdArgs: ''
+  clangdArgs: '',
+  // 固件下载后端：auto（优先 GD-Link GDB Server）/ gdlink / openocd
+  downloadBackend: 'auto',
+  // 可选：手动指定 GD-Link GDB Server 的 -device 芯片型号（留空按 BSP 自动推断）
+  gdLinkDevice: ''
 });
 
 class Workbench {

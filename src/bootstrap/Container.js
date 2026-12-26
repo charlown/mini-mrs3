@@ -61,7 +61,10 @@ class Container {
     this._services.set('rttRepo', rttRepo);
     this._services.set('sconsGateway', new SconsBuildGateway({ repo: rttRepo, onEvent: (ch, payload) => this.shell.send(ch, payload) }));
     this._services.set('rttDebugGateway', new RttDebugGateway({ repo: rttRepo, selector, onEvent: (ch, payload) => this.shell.send(ch, payload) }));
-    this._services.set('rttDownloadGateway', new RttDownloadGateway({ repo: rttRepo, onEvent: (ch, payload) => this.shell.send(ch, payload) }));
+    this._services.set('rttDownloadGateway', new RttDownloadGateway({
+      repo: rttRepo, selector, getConfig: () => this.workbench.config,
+      onEvent: (ch, payload) => this.shell.send(ch, payload)
+    }));
     // clangd 插件：二进制取自 vendor/clangd、工作区 toolchain/clangd 或用户插件目录；编译数据库缓存在 userDir
     this._services.set('clangdCompileDb', new ClangdCompileDb({ userDir }));
     this._services.set('lspGateway', new ClangdGateway({

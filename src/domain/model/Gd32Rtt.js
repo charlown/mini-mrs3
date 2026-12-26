@@ -59,7 +59,7 @@ class Gd32Bsp {
 
 /** RT-Thread 源码 + GD32 BSP + 工具链 + 调试器盘点结果 */
 class Gd32RttEnvironment {
-  constructor({ root, rttRoot, rttVersion, reachable, toolchainDir, toolchains, debuggers, bsps, openocd, scons, python, errors }) {
+  constructor({ root, rttRoot, rttVersion, reachable, toolchainDir, toolchains, debuggers, bsps, openocd, gdlinkGdbServer, scons, python, errors }) {
     this.root = slash(root);
     this.rttRoot = slash(rttRoot);
     this.rttVersion = rttVersion || null;
@@ -69,6 +69,7 @@ class Gd32RttEnvironment {
     this.debuggers = debuggers || [];
     this.bsps = (bsps || []).map(b => b.toDTO ? b.toDTO() : b);
     this.openocd = openocd || null;
+    this.gdlinkGdbServer = gdlinkGdbServer || null;
     this.scons = scons || null;
     this.python = python || null;
     this.errors = errors || [];
@@ -83,7 +84,7 @@ class Gd32RttEnvironment {
     return {
       root: this.root, rttRoot: this.rttRoot, rttVersion: this.rttVersion,
       reachable: this.reachable, toolchainDir: this.toolchainDir, toolchains: this.toolchains, debuggers: this.debuggers, bsps: this.bsps,
-      openocd: this.openocd, scons: this.scons, python: this.python,
+      openocd: this.openocd, gdlinkGdbServer: this.gdlinkGdbServer, scons: this.scons, python: this.python,
       errors: this.errors
     };
   }
@@ -103,16 +104,17 @@ class RttBuildTask {
   }
 }
 
-/** OpenOCD 固件下载（烧录）任务快照 */
+/** 固件下载（烧录）任务快照（GD-Link GDB Server 或 OpenOCD） */
 class RttDownloadTask {
   constructor({
     id, bspId, bspName, elf, status, startedAt, finishedAt = null, durationMs = null,
-    exitCode = null, cancelRequested = false, stage = '', progress = 0, error = null, log = ''
+    exitCode = null, cancelRequested = false, stage = '', progress = 0, error = null, log = '',
+    backend = 'openocd'
   }) {
     Object.assign(this, {
       id, action: 'download', bspId, bspName, elf, status, startedAt, finishedAt,
       durationMs, exitCode, cancelRequested: !!cancelRequested, stage, progress,
-      error, log: log || ''
+      error, log: log || '', backend
     });
   }
   toDTO() {

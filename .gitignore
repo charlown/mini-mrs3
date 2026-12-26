@@ -16,6 +16,7 @@ GigadeviceStudio.exe
 tools/e2e-result.json
 tools/_*
 *.log
+/TestLog/
 
 # 编辑器 / 系统临时文件
 *.bak

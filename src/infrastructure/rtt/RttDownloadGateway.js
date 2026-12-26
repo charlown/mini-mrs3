@@ -1,15 +1,21 @@
 // -*- coding: utf-8 -*-
-/* 基础设施：GD32 OpenOCD 固件下载网关（program rtthread.elf verify reset exit） */
+/* 基础设施：GD32 固件下载网关（GD-Link GDB Server + GDB/MI，OpenOCD 作为兼容回退） */
 'use strict';
 
 const fs = require('fs');
+const net = require('net');
 const path = require('path');
 const { spawn } = require('child_process');
 const { IRttDownloadGateway, assertImplements } = require('../../domain/repository');
 const { RttDownloadTask, slash } = require('../../domain/model/Gd32Rtt');
+const { Gd32ToolchainSelector } = require('../../domain/service/Gd32ToolchainSelector');
+const { GdbMiClient } = require('./GdbMiClient');
 
 const MAX_LOG_CHARS = 120000;
 const DOWNLOAD_TIMEOUT_MS = 120000;
+const SERVER_READY_TIMEOUT_MS = 12000;
+// GD-Link GDB Server 内置 GDB RSP 监听端口（该版本不随 -port 参数变化）
+const GD_LINK_GDB_PORT = 5099;
 
 function exists(p) { try { return fs.existsSync(p); } catch { return false; } }
 
@@ -32,8 +38,25 @@ function killTree(child) {
   }
 }
 
+function waitForPort(port, timeoutMs, isAlive) {
+  return new Promise((resolve, reject) => {
+    const deadline = Date.now() + timeoutMs;
+    const attempt = () => {
+      if (isAlive && !isAlive()) return reject(new Error('GD-Link GDB Server 已提前退出'));
+      const sock = net.connect(port, '127.0.0.1');
+      sock.once('connect', () => { sock.destroy(); resolve(); });
+      sock.once('error', () => {
+        sock.destroy();
+        if (Date.now() >= deadline) return reject(new Error('等待 GD-Link GDB Server 端口就绪超时'));
+        setTimeout(attempt, 250);
+      });
+    };
+    attempt();
+  });
+}
+
 /** 从 OpenOCD 输出中提炼可读的失败原因（去掉冗长日志） */
-function summarizeFailure(log, fallback) {
+function summarizeOpenocdFailure(log, fallback) {
   const text = cleanLog(log);
   if (/Assertion failed: run_size > 0|flash size = 0kbytes|bank->size = 0|device id = 0x0+\b/i.test(text)) {
     return '目标芯片 Flash 未被识别（请确认所选 BSP 与目标芯片型号一致，并检查 SWD 连线）';
@@ -47,12 +70,30 @@ function summarizeFailure(log, fallback) {
   return (picked || fallback || 'OpenOCD 下载失败').slice(0, 240);
 }
 
+/** 从 GD-Link GDB Server / GDB 输出中提炼可读的失败原因 */
+function summarizeGdLinkFailure(log, fallback) {
+  const text = cleanLog(log);
+  if (/Wrong parameter|Failed to load|GDLink_Init failed|GDLink_Connect failed/i.test(text)) {
+    return 'GD-Link GDB Server 参数或驱动加载失败（请检查 GDLink.dll 与芯片型号配置）';
+  }
+  if (/unable to find.*(gd-link|cmsis|dap)|no .*(probe|device).*found|connect failed|could not connect/i.test(text)) {
+    return '未检测到 GD-Link 探针或目标芯片连接异常（请检查 USB 与 JTAG/SWD 连线）';
+  }
+  const lines = text.split('\n').map(s => s.trim()).filter(Boolean);
+  const bad = lines.filter(l => /^(Error|Fail|Wrong parameter|.*failed|.*Timed out|.*timed out)/i.test(l));
+  const picked = (bad.length ? bad.slice(-2) : lines.slice(-2)).join(' | ');
+  return (picked || fallback || 'GD-Link GDB Server 下载失败').slice(0, 240);
+}
+
 class RttDownloadGateway {
-  constructor({ repo, onEvent = () => {} }) {
+  constructor({ repo, selector = new Gd32ToolchainSelector(), getConfig = () => ({}), onEvent = () => {} }) {
     this.repo = repo;
+    this.selector = selector;
+    this.getConfig = getConfig;
     this.onEvent = onEvent;
     this.current = null;
     this.child = null;
+    this.gdbChild = null;
     this.timer = null;
     this.sequence = 0;
     this.scanTail = '';
@@ -110,6 +151,45 @@ class RttDownloadGateway {
     if (/shutdown command invoked/i.test(this.scanTail)) this.setStage('收尾…', 98);
   }
 
+  /** 按 GD-Link GDB Server 输出推进阶段 */
+  observeGdLinkOutput(text) {
+    if (!this.busy) return;
+    this.scanTail = (this.scanTail + String(text || '')).slice(-2000);
+    if (/Info:\s*Part No:/i.test(this.scanTail)) this.setStage('已识别目标芯片，正在写入…', 45);
+    if (/Info:\s*Erase Successfully/i.test(this.scanTail)) this.setStage('擦除并写入 Flash…', 62);
+    if (/Info:\s*Download Successfully/i.test(this.scanTail)) this.setStage('下载完成，启动目标…', 92);
+  }
+
+  /** 决定下载后端：优先按配置，任一后端不可用时自动回退另一后端 */
+  plan(bsp, environment, config) {
+    const requested = this.selector.downloadBackend(bsp, config);
+    const device = this.selector.gdLinkPartNo(bsp, config);
+    const gdlink = this.repo.resolveGdLinkGdbServer(environment);
+    const tcs = (environment && environment.toolchains) || [];
+    const tc = typeof environment?.toolchain === 'function'
+      ? environment.toolchain(bsp.toolchainKey)
+      : tcs.find(t => t.key === bsp.toolchainKey);
+    const gdb = tc && tc.debugger;
+    const gdlinkReady = !!(gdlink && device && gdb && exists(gdb));
+    const target = this.repo.resolveOpenocdTarget(bsp, environment);
+    const ocdReady = !!target;
+
+    if (requested === 'gdlink-gdb-server') {
+      if (gdlinkReady) return { backend: 'gdlink-gdb-server', server: gdlink, device, gdb };
+      if (ocdReady) return {
+        backend: 'openocd', target,
+        note: '# GD-Link GDB Server 不可用，已自动回退 OpenOCD\n'
+      };
+      return { backend: 'gdlink-gdb-server', error: '未找到可用的 GD-Link GDB Server（含 GDLink.dll）、芯片型号或匹配 GDB' };
+    }
+    if (ocdReady) return { backend: 'openocd', target };
+    if (gdlinkReady) return {
+      backend: 'gdlink-gdb-server', server: gdlink, device, gdb,
+      note: '# OpenOCD 目标配置缺失，已自动使用 GD-Link GDB Server\n'
+    };
+    return { backend: 'openocd', error: `未找到 ${bsp.name} 对应的 GD-Link OpenOCD 配置或 GDB Server` };
+  }
+
   start(bsp, environment) {
     if (this.busy) return { ok: false, error: '已有下载任务正在进行', task: this.publicTask() };
     const bspPath = path.resolve(bsp.path);
@@ -117,21 +197,167 @@ class RttDownloadGateway {
     if (!exists(elfPath)) {
       return { ok: false, error: '请先编译该 BSP 生成 rtthread.elf', task: this.publicTask() };
     }
-    const target = this.repo.resolveOpenocdTarget(bsp, environment);
-    if (!target) {
-      return { ok: false, error: `未找到 ${bsp.name} 对应的 GD-Link OpenOCD 配置`, task: this.publicTask() };
-    }
-
+    const plan = this.plan(bsp, environment, this.getConfig() || {});
     const task = new RttDownloadTask({
       id: ++this.sequence, bspId: bsp.id, bspName: bsp.name,
       elf: { path: slash(elfPath), size: fs.statSync(elfPath).size },
       status: 'running', startedAt: new Date().toISOString(),
-      stage: '连接 GD-Link 探针…', progress: 8
+      stage: plan.backend === 'gdlink-gdb-server' ? '连接 GD-Link GDB Server…' : '连接 GD-Link 探针…',
+      progress: 8, backend: plan.backend
     });
     this.current = task;
     this.scanTail = '';
-    this.emit('start', { action: 'download', project: bsp.name, bspId: bsp.id });
+    this.emit('start', { action: 'download', project: bsp.name, bspId: bsp.id, backend: plan.backend });
 
+    let settled = false;
+    const finish = (code, signal, spawnError) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(this.timer);
+      this.timer = null;
+      this._finish = null;
+      this.child = null;
+      this.gdbChild = null;
+      if (this.current !== task) return;
+      task.exitCode = typeof code === 'number' ? code : null;
+      task.finishedAt = new Date().toISOString();
+      task.durationMs = Math.max(0, Date.parse(task.finishedAt) - Date.parse(task.startedAt));
+      if (signal) task.signal = signal;
+      if (spawnError) {
+        task.status = 'failed';
+        task.error = `无法启动下载进程: ${spawnError.message || String(spawnError)}`;
+        task.stage = '下载失败';
+      } else if (task.cancelRequested) {
+        task.status = 'cancelled';
+        task.error = '下载已取消';
+        task.stage = '下载已取消';
+      } else if (code === 0) {
+        task.status = 'success';
+        task.error = null;
+        task.stage = '下载完成，目标已启动';
+        task.progress = 100;
+      } else {
+        task.status = 'failed';
+        task.error = (task.timedOut && task.error)
+          ? task.error
+          : (plan.backend === 'gdlink-gdb-server'
+            ? summarizeGdLinkFailure(task.log, `GD-Link GDB Server 退出码 ${code === null ? '未知' : code}`)
+            : summarizeOpenocdFailure(task.log, `OpenOCD 退出码 ${code === null ? '未知' : code}`));
+        task.stage = '下载失败';
+      }
+      this.onEvent('rtt:downloadEvent', {
+        type: 'done',
+        result: { ok: task.status === 'success', task: this.publicTask(), error: task.error || undefined }
+      });
+    };
+    this._finish = finish;
+
+    if (plan.error) {
+      this.append(`# 下载后端: ${plan.backend === 'gdlink-gdb-server' ? 'GD-Link GDB Server' : 'OpenOCD'}\n${plan.error}\n`);
+      finish(1, null, null);
+      return { ok: false, error: plan.error, task: this.publicTask() };
+    }
+    this.append(`# 下载后端: ${plan.backend === 'gdlink-gdb-server' ? 'GD-Link GDB Server' : 'OpenOCD'}\n`);
+    if (plan.note) this.append(plan.note);
+
+    this.timer = setTimeout(() => {
+      if (this.current !== task || task.status !== 'running') return;
+      task.timedOut = true;
+      task.error = `下载超时（${DOWNLOAD_TIMEOUT_MS / 1000} 秒），请检查 GD-Link / CMSIS-DAP 探针与目标板连接`;
+      this.append(`\n[下载超时] 已等待 ${DOWNLOAD_TIMEOUT_MS / 1000} 秒，正在终止下载进程…\n`);
+      killTree(this.child);
+      killTree(this.gdbChild);
+    }, DOWNLOAD_TIMEOUT_MS);
+
+    if (plan.backend === 'gdlink-gdb-server') {
+      this.startGdLink(bsp, bspPath, elfPath, plan, task, finish);
+    } else {
+      this.startOpenocd(bspPath, plan.target, task, finish);
+    }
+    return { ok: true, task: this.publicTask() };
+  }
+
+  /** GD-Link 原厂 GDB Server + GDB/MI 下载（不依赖 OpenOCD 目标配置） */
+  startGdLink(bsp, bspPath, elfPath, plan, task, finish) {
+    const args = this.selector.gdLinkServerArgs(bsp, plan.device);
+    this.append(`$ GDLinkGDBServer.exe ${args.join(' ')}\n# cwd: ${slash(plan.server.dir)}\n# GDB RSP 端口: ${GD_LINK_GDB_PORT}\n\n`);
+    let serverChild = null;
+    let gdbChild = null;
+    let mi = null;
+    let settled = false;
+    const done = (code, error) => {
+      if (settled) return;
+      settled = true;
+      // 目标已在运行，直接终止 GDB 与 GDB Server，避免 -gdb-exit 产生误导性提示
+      killTree(gdbChild);
+      killTree(serverChild);
+      if (error) this.append(`\n${error}\n`);
+      finish(code, null, null);
+    };
+    const fail = err => done(1, err && err.message ? err.message : String(err));
+
+    try {
+      serverChild = spawn(plan.server.exe, args, {
+        cwd: plan.server.dir, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe']
+      });
+    } catch (err) { fail(err); return; }
+    this.child = serverChild;
+    serverChild.stdout.setEncoding('utf8');
+    serverChild.stderr.setEncoding('utf8');
+    const onServerData = chunk => { this.append(chunk); this.observeGdLinkOutput(chunk); };
+    serverChild.stdout.on('data', onServerData);
+    serverChild.stderr.on('data', onServerData);
+    serverChild.once('error', err => { if (!settled) fail(err); });
+    serverChild.once('close', (code, signal) => {
+      if (!settled && !task.cancelRequested && !task.timedOut) {
+        fail(new Error(`GD-Link GDB Server 提前退出（${code === null ? signal || '未知' : code}）`));
+      }
+    });
+
+    const launchGdb = async () => {
+      await waitForPort(GD_LINK_GDB_PORT, SERVER_READY_TIMEOUT_MS, () => serverChild && !serverChild.killed && serverChild.exitCode === null);
+      if (settled) return;
+      this.setStage('连接 GDB 客户端…', 20);
+      this.append(`\n$ ${slash(plan.gdb)} --interpreter=mi2 --nx --nh\n`);
+      gdbChild = spawn(plan.gdb, ['--interpreter=mi2', '--nx', '--nh'], {
+        cwd: bspPath, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'],
+        env: { ...process.env, PYTHONIOENCODING: 'utf-8' }
+      });
+      this.gdbChild = gdbChild;
+      mi = new GdbMiClient(gdbChild, {
+        onRecord: record => {
+          if (record.type === 'console' || record.type === 'target' || record.type === 'log') {
+            if (record.text) this.append(record.text);
+          }
+        }
+      });
+      gdbChild.once('error', err => { if (!settled) fail(err); });
+      gdbChild.once('close', (code, signal) => {
+        if (!settled && !task.cancelRequested && !task.timedOut) {
+          fail(new Error(`GDB 客户端提前退出（${code === null ? signal || '未知' : code}）`));
+        }
+      });
+      const step = async (cmd, ms) => {
+        const res = await mi.send(cmd, { timeoutMs: ms });
+        if (res.class === 'error') throw new Error(res.results.msg || `GDB 拒绝命令: ${cmd}`);
+        return res;
+      };
+      await step('-gdb-set mi-async on', 8000);
+      await step(`-file-exec-and-symbols "${slash(elfPath)}"`, 15000);
+      this.setStage('连接目标芯片…', 28);
+      await step(`-target-select extended-remote 127.0.0.1:${GD_LINK_GDB_PORT}`, 25000);
+      this.setStage('擦除并写入 Flash…', 50);
+      await step('-target-download', 90000);
+      this.setStage('启动目标程序…', 95);
+      try { await step('-exec-continue', 8000); }
+      catch (err) { this.append(`\n[提示] 下载成功，但自动启动目标失败: ${err.message}\n`); }
+      done(0, null);
+    };
+    launchGdb().catch(err => { if (!settled) fail(err); });
+  }
+
+  /** OpenOCD 兼容回退（program rtthread.elf verify reset exit） */
+  startOpenocd(bspPath, target, task, finish) {
     // cwd 固定在 BSP 目录，使用相对文件名，避免中文/空格路径在 Tcl 中的转义问题。
     // RISC-V 目标配置（如 openocd_gdlink_gd32vf103.cfg）末尾自带 init，
     // 因此 gdb/tcl/telnet port 必须在 -f 之前设置，否则报 "must be used before 'init'"。
@@ -144,61 +370,19 @@ class RttDownloadGateway {
       '-c', 'program {rtthread.elf} verify reset exit'
     ];
     this.append(`$ openocd ${args.join(' ')}\n# cwd: ${slash(bspPath)}\n\n`);
-
     let child = null;
     let settled = false;
-    const finish = (code, signal, spawnError) => {
+    const done = (code, signal, spawnError) => {
       if (settled) return;
       settled = true;
-      clearTimeout(this.timer);
-      this.timer = null;
-      this._finish = null;
-      if (this.child === child) this.child = null;
-      if (this.current !== task) return;
-      task.exitCode = typeof code === 'number' ? code : null;
-      task.finishedAt = new Date().toISOString();
-      task.durationMs = Math.max(0, Date.parse(task.finishedAt) - Date.parse(task.startedAt));
-      if (signal) task.signal = signal;
-      if (spawnError) {
-        task.status = 'failed';
-        task.error = `无法启动 OpenOCD: ${spawnError.message || String(spawnError)}`;
-        task.stage = '下载失败';
-      } else if (task.cancelRequested) {
-        task.status = 'cancelled';
-        task.error = '下载已取消';
-        task.stage = '下载已取消';
-      } else if (code === 0) {
-        task.status = 'success';
-        task.error = null;
-        task.stage = '下载完成，目标已复位';
-        task.progress = 100;
-      } else {
-        task.status = 'failed';
-        task.error = (task.timedOut && task.error)
-          ? task.error
-          : summarizeFailure(task.log, `OpenOCD 退出码 ${code === null ? '未知' : code}`);
-        task.stage = '下载失败';
-      }
-      try {
-        if (child && child.stdout) child.stdout.destroy();
-        if (child && child.stderr) child.stderr.destroy();
-      } catch { /* ignore */ }
-      this.onEvent('rtt:downloadEvent', {
-        type: 'done',
-        result: { ok: task.status === 'success', task: this.publicTask(), error: task.error || undefined }
-      });
+      finish(code, signal, spawnError);
     };
-
     try {
       child = spawn(target.exe, args, {
         cwd: bspPath, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe']
       });
-    } catch (err) {
-      finish(null, null, err);
-      return { ok: task.status === 'success', task: this.publicTask(), error: task.error };
-    }
+    } catch (err) { done(null, null, err); return; }
     this.child = child;
-    this._finish = finish;
     child.stdout.setEncoding('utf8');
     child.stderr.setEncoding('utf8');
     const onData = chunk => {
@@ -207,27 +391,20 @@ class RttDownloadGateway {
     };
     child.stdout.on('data', onData);
     child.stderr.on('data', onData);
-    child.once('error', err => finish(null, null, err));
-    child.once('close', (code, signal) => finish(code, signal, null));
-    this.timer = setTimeout(() => {
-      if (this.current !== task || task.status !== 'running') return;
-      task.timedOut = true;
-      task.error = `下载超时（${DOWNLOAD_TIMEOUT_MS / 1000} 秒），请检查 GD-Link / CMSIS-DAP 探针与目标板连接`;
-      this.append(`\n[下载超时] 已等待 ${DOWNLOAD_TIMEOUT_MS / 1000} 秒，正在终止 OpenOCD…\n`);
-      killTree(child);
-    }, DOWNLOAD_TIMEOUT_MS);
-    return { ok: true, task: this.publicTask() };
+    child.once('error', err => done(null, null, err));
+    child.once('close', (code, signal) => done(code, signal, null));
   }
 
   cancel() {
     const task = this.current;
     if (!task || task.status !== 'running') return { ok: true, task: this.publicTask() };
     task.cancelRequested = true;
-    this.append('\n[下载] 已请求取消，正在终止 OpenOCD…\n');
+    this.append('\n[下载] 已请求取消，正在终止下载进程…\n');
     this.setStage('正在取消下载…', task.progress);
-    const child = this.child;
+    killTree(this.child);
+    killTree(this.gdbChild);
     this.child = null;
-    killTree(child);
+    this.gdbChild = null;
     // 极端情况下 close 未触发时的兜底收尾
     setTimeout(() => {
       if (this.current === task && task.status === 'running' && this._finish) {
@@ -241,7 +418,9 @@ class RttDownloadGateway {
     clearTimeout(this.timer);
     this.timer = null;
     killTree(this.child);
+    killTree(this.gdbChild);
     this.child = null;
+    this.gdbChild = null;
     this._finish = null;
   }
 }
