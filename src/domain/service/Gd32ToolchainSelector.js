@@ -77,9 +77,12 @@ class Gd32ToolchainSelector {
   }
 
   /** GD-Link GDB Server 启动参数（RISC-V GD32VF103 使用 JTAG，其余默认 SWD） */
-  gdLinkServerArgs(bsp, device) {
+  gdLinkServerArgs(bsp, device, options = {}) {
     if (!device) return [];
-    return ['-device', device, '-speed', '500', '-if', bsp && bsp.arch === 'risc-v' ? 'jtag' : 'swd'];
+    const speed = Number(options.speedKhz) || 500;
+    const args = ['-device', device, '-speed', String(speed), '-if', bsp && bsp.arch === 'risc-v' ? 'jtag' : 'swd'];
+    if (options.connectUnderReset) args.push('-ConnectUnderReset');
+    return args;
   }
 
   /** 下载后端策略：auto 对可识别 GD-Link 型号的 BSP 优先 GD-Link GDB Server，否则 OpenOCD */

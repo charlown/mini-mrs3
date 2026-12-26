@@ -213,7 +213,8 @@ class AppViewModel extends ViewModel {
       { id: 'openFolder', label: '打开 BSP 文件夹...', icon: 'folderOpen', key: 'Ctrl+O', action: m('openFolder') },
       { id: 'openFile', label: '打开文件...', icon: 'file', action: () => this.openFileDialog() },
       { id: 'build', label: '编译当前 BSP (SCons)', icon: 'build', key: 'F7', action: m('build') },
-      { id: 'download', label: '下载到芯片 (OpenOCD 烧录)', icon: 'download', key: 'F8', action: m('download') },
+      { id: 'buildDownload', label: '编译并下载当前 BSP', icon: 'download', key: 'Ctrl+F8', action: m('buildDownload') },
+      { id: 'download', label: '下载到芯片 (GD-Link GDB Server 烧录)', icon: 'download', key: 'F8', action: m('download') },
       { id: 'downloadCancel', label: '取消固件下载', icon: 'stop', action: m('downloadCancel') },
       { id: 'clean', label: '清理当前 BSP', icon: 'trash', action: m('clean') },
       { id: 'cancelTask', label: '取消构建任务', icon: 'stop', action: m('cancelTask') },
@@ -297,6 +298,7 @@ class AppViewModel extends ViewModel {
       { label: '工程', items: [
         { label: '打开 BSP 文件夹...', cmd: 'openFolder' }, { type: 'separator' },
         { label: '编译当前 BSP (SCons)', cmd: 'build' },
+        { label: '编译并下载当前 BSP (Ctrl+F8)', cmd: 'buildDownload', key: 'Ctrl+F8' },
         { label: '下载到芯片 (F8)', cmd: 'download', key: 'F8' },
         { label: '清理当前 BSP', cmd: 'clean' },
         { label: '取消构建任务', cmd: 'cancelTask' }, { type: 'separator' },
@@ -306,6 +308,7 @@ class AppViewModel extends ViewModel {
       ]},
       { label: '构建', items: [
         { label: '编译当前 BSP (F7)', cmd: 'build', key: 'F7' },
+        { label: '编译并下载当前 BSP (Ctrl+F8)', cmd: 'buildDownload', key: 'Ctrl+F8' },
         { label: '下载到芯片 (F8)', cmd: 'download', key: 'F8' },
         { label: '取消固件下载', cmd: 'downloadCancel' },
         { label: '清理当前 BSP', cmd: 'clean' }, { type: 'separator' },
@@ -372,7 +375,8 @@ class AppViewModel extends ViewModel {
   showShortcuts() {
     const rows = [
       ['F7', '编译当前 GD32 BSP (SCons)'],
-      ['F8', '下载固件到芯片（OpenOCD 烧录 rtthread.elf）'],
+      ['F8', '下载固件到芯片（优先 GD-Link GDB Server，兼容 OpenOCD）'],
+      ['Ctrl + F8', '编译并下载当前 GD32 BSP'],
       ['F5', '启动调试；调试暂停时继续运行'],
       ['F6', '暂停调试（中断正在运行的目标）'],
       ['Shift + F5', '停止调试（结束 OpenOCD / GDB 会话）'],

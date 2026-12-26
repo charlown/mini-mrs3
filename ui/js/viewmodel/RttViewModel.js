@@ -520,9 +520,10 @@ class RttViewModel extends ViewModel {
 
   clearWorkspace() { /* BSP 选择保持，方便继续编译/调试 */ }
 
-  async build(action = 'build') {
-    const id = this.selectedBspId();
+  async build(action = 'build', bspId = null) {
+    const id = bspId || this.selectedBspId();
     if (!id) { this.app.overlay.toast('请先在 GD32 RT-Thread 面板选择一个 BSP', 'warning'); return null; }
+    if (bspId) this.selectBsp(bspId);
     if (this.busy()) { this.app.overlay.toast('已有 SCons 任务正在执行', 'warning'); return null; }
     if (this.downloadBusy()) { this.app.overlay.toast('固件下载进行中，请等待完成或先取消下载', 'warning'); return null; }
     this.busy.set(true);
@@ -571,13 +572,18 @@ class RttViewModel extends ViewModel {
     return r;
   }
 
-  /** 下载（烧录）所选 BSP 的 rtthread.elf 到 GD32 Flash（GD-Link GDB Server / OpenOCD） */
-  async download() {
-    const id = this.selectedBspId();
+  /** 下载（烧录）指定/所选 BSP 的 rtthread.elf 到 GD32 Flash（GD-Link GDB Server / OpenOCD） */
+  async download(bspId = null) {
+    const id = bspId || this.selectedBspId();
     if (!id) { this.app.overlay.toast('请先选择一个 GD32 BSP', 'warning'); return null; }
-    const b = this.selectedBsp();
+    if (bspId) this.selectBsp(bspId);
+    let b = this.selectedBsp();
     if (!b) return null;
     if (!(b.artifacts && b.artifacts.elf)) {
+      await this.refresh();
+      b = this.selectedBsp();
+    }
+    if (!(b && b.artifacts && b.artifacts.elf)) {
       const error = '请先编译该 BSP 生成 rtthread.elf';
       this.app.overlay.toast(error, 'warning');
       return { ok: false, error };
@@ -605,6 +611,37 @@ class RttViewModel extends ViewModel {
       this.app.overlay.toast(r.error, 'error');
     }
     return r;
+  }
+
+  /**
+   * 指定 BSP「编译并下载」：先编译该 BSP，成功后仅下载该 BSP 刚产出的 rtthread.elf，
+   * 避免编译与下载落在不同 BSP 或使用过期固件。
+   */
+  async buildAndDownload(bspId = null) {
+    const pinned = bspId || this.selectedBspId();
+    if (!pinned) { this.app.overlay.toast('请先选择一个 GD32 BSP', 'warning'); return null; }
+    this.selectBsp(pinned);
+    const b = this.selectedBsp();
+    if (!b) return null;
+    this.app.log(`[GD32 RT-Thread] 编译并下载指定 BSP: ${b.name} (${b.architecture})`);
+    const built = await this.build('build', pinned);
+    if (!built || built.error) {
+      const err = (built && built.error) || '无法启动编译';
+      this.app.overlay.toast(err, 'error');
+      return { ok: false, error: err, build: built };
+    }
+    for (let i = 0; i < 300 && this.busy(); i++) {
+      await new Promise(r => setTimeout(r, 200));
+    }
+    const t = this.task();
+    if (this.busy() || !t || t.status !== 'success') {
+      const err = (t && t.error) || '编译失败，已取消下载';
+      this.app.overlay.toast(err, 'error');
+      return { ok: false, error: err, build: built };
+    }
+    await new Promise(r => setTimeout(r, 120));
+    await this.refresh();
+    return this.download(pinned);
   }
 
   /** 取消正在进行的固件下载 */

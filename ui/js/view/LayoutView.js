@@ -199,11 +199,11 @@ class LayoutView {
         let cmd = null;
         if (e.key === 'F9') cmd = plain ? 'toggleBreakpoint' : null;
         else if (e.key === 'F10') cmd = e.shiftKey ? 'debugIn' : (e.ctrlKey ? 'debugOut' : 'debugOver');
+        else if (e.key === 'F8') cmd = e.ctrlKey ? 'buildDownload' : 'download';
         else if (!e.ctrlKey) {
           if (e.key === 'F5') cmd = e.shiftKey ? 'debugStop' : 'debugStart';
           else if (e.key === 'F6') cmd = 'debugPause';
           else if (e.key === 'F7') cmd = 'build';
-          else if (e.key === 'F8') cmd = 'download';
         }
         if (e.key === 'F9' && typingInInput) return;
         return cmd ? this.app.runCommand(cmd) : undefined;

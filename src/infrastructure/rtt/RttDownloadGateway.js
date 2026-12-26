@@ -14,6 +14,7 @@ const { GdbMiClient } = require('./GdbMiClient');
 const MAX_LOG_CHARS = 120000;
 const DOWNLOAD_TIMEOUT_MS = 120000;
 const SERVER_READY_TIMEOUT_MS = 12000;
+const SERVER_MAX_ATTEMPTS = 2;
 // GD-Link GDB Server 内置 GDB RSP 监听端口（该版本不随 -port 参数变化）
 const GD_LINK_GDB_PORT = 5099;
 
@@ -79,8 +80,12 @@ function summarizeGdLinkFailure(log, fallback) {
   if (/unable to find.*(gd-link|cmsis|dap)|no .*(probe|device).*found|connect failed|could not connect/i.test(text)) {
     return '未检测到 GD-Link 探针或目标芯片连接异常（请检查 USB 与 JTAG/SWD 连线）';
   }
-  const lines = text.split('\n').map(s => s.trim()).filter(Boolean);
-  const bad = lines.filter(l => /^(Error|Fail|Wrong parameter|.*failed|.*Timed out|.*timed out)/i.test(l));
+  if (/等待 GD-Link GDB Server 端口就绪超时/i.test(text)) {
+    return 'GD-Link GDB Server 未能连接目标芯片（请检查 GD-Link 探针与目标板连接，或重新插拔 USB）';
+  }
+  const lines = text.split('\n').map(s => s.trim()).filter(Boolean)
+    .filter(l => !/^(Copyright|GNU gdb|License|This GDB|For bug|Find the GDB|Type |GD-Link GDB Server|we got a new connection|Info:)/i.test(l));
+  const bad = lines.filter(l => /^(Error|Fail|Wrong parameter|.*failed|.*Timed out|.*timed out|\[提示\])/i.test(l));
   const picked = (bad.length ? bad.slice(-2) : lines.slice(-2)).join(' | ');
   return (picked || fallback || 'GD-Link GDB Server 下载失败').slice(0, 240);
 }
@@ -194,13 +199,15 @@ class RttDownloadGateway {
     if (this.busy) return { ok: false, error: '已有下载任务正在进行', task: this.publicTask() };
     const bspPath = path.resolve(bsp.path);
     const elfPath = path.join(bspPath, 'rtthread.elf');
+    const binPath = path.join(bspPath, 'rtthread.bin');
     if (!exists(elfPath)) {
       return { ok: false, error: '请先编译该 BSP 生成 rtthread.elf', task: this.publicTask() };
     }
     const plan = this.plan(bsp, environment, this.getConfig() || {});
     const task = new RttDownloadTask({
-      id: ++this.sequence, bspId: bsp.id, bspName: bsp.name,
+      id: ++this.sequence, bspId: bsp.id, bspName: bsp.name, bspPath: slash(bspPath),
       elf: { path: slash(elfPath), size: fs.statSync(elfPath).size },
+      flashSize: exists(binPath) ? fs.statSync(binPath).size : null,
       status: 'running', startedAt: new Date().toISOString(),
       stage: plan.backend === 'gdlink-gdb-server' ? '连接 GD-Link GDB Server…' : '连接 GD-Link 探针…',
       progress: 8, backend: plan.backend
@@ -257,6 +264,7 @@ class RttDownloadGateway {
       finish(1, null, null);
       return { ok: false, error: plan.error, task: this.publicTask() };
     }
+    this.append(`# 指定 BSP: ${bsp.name} (${bsp.id})\n# 固件: ${slash(elfPath)}\n`);
     this.append(`# 下载后端: ${plan.backend === 'gdlink-gdb-server' ? 'GD-Link GDB Server' : 'OpenOCD'}\n`);
     if (plan.note) this.append(plan.note);
 
@@ -279,16 +287,14 @@ class RttDownloadGateway {
 
   /** GD-Link 原厂 GDB Server + GDB/MI 下载（不依赖 OpenOCD 目标配置） */
   startGdLink(bsp, bspPath, elfPath, plan, task, finish) {
-    const args = this.selector.gdLinkServerArgs(bsp, plan.device);
-    this.append(`$ GDLinkGDBServer.exe ${args.join(' ')}\n# cwd: ${slash(plan.server.dir)}\n# GDB RSP 端口: ${GD_LINK_GDB_PORT}\n\n`);
     let serverChild = null;
     let gdbChild = null;
     let mi = null;
     let settled = false;
+    let finishing = false;
     const done = (code, error) => {
       if (settled) return;
       settled = true;
-      // 目标已在运行，直接终止 GDB 与 GDB Server，避免 -gdb-exit 产生误导性提示
       killTree(gdbChild);
       killTree(serverChild);
       if (error) this.append(`\n${error}\n`);
@@ -296,26 +302,56 @@ class RttDownloadGateway {
     };
     const fail = err => done(1, err && err.message ? err.message : String(err));
 
-    try {
-      serverChild = spawn(plan.server.exe, args, {
+    const startServer = async attempt => {
+      const args = this.selector.gdLinkServerArgs(bsp, plan.device,
+        attempt > 0 ? { speedKhz: 100, connectUnderReset: true } : {});
+      this.append(`$ GDLinkGDBServer.exe ${args.join(' ')}\n# cwd: ${slash(plan.server.dir)}\n# GDB RSP 端口: ${GD_LINK_GDB_PORT}\n\n`);
+      const child = spawn(plan.server.exe, args, {
         cwd: plan.server.dir, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe']
       });
-    } catch (err) { fail(err); return; }
-    this.child = serverChild;
-    serverChild.stdout.setEncoding('utf8');
-    serverChild.stderr.setEncoding('utf8');
-    const onServerData = chunk => { this.append(chunk); this.observeGdLinkOutput(chunk); };
-    serverChild.stdout.on('data', onServerData);
-    serverChild.stderr.on('data', onServerData);
-    serverChild.once('error', err => { if (!settled) fail(err); });
-    serverChild.once('close', (code, signal) => {
-      if (!settled && !task.cancelRequested && !task.timedOut) {
-        fail(new Error(`GD-Link GDB Server 提前退出（${code === null ? signal || '未知' : code}）`));
+      serverChild = child;
+      this.child = child;
+      child.stdout.setEncoding('utf8');
+      child.stderr.setEncoding('utf8');
+      const onServerData = chunk => { this.append(chunk); this.observeGdLinkOutput(chunk); };
+      child.stdout.on('data', onServerData);
+      child.stderr.on('data', onServerData);
+      let starting = true;
+      let exited = false;
+      child.once('error', err => { if (!settled && !starting) fail(err); });
+      child.once('close', (code, signal) => {
+        exited = true;
+        if (!settled && !starting && !finishing && !task.cancelRequested && !task.timedOut) {
+          fail(new Error(`GD-Link GDB Server 提前退出（${code === null ? signal || '未知' : code}）`));
+        }
+      });
+      try {
+        await waitForPort(GD_LINK_GDB_PORT, SERVER_READY_TIMEOUT_MS, () => !exited && child.exitCode === null);
+      } catch (err) {
+        starting = false;
+        throw err;
       }
-    });
+      starting = false;
+      return child;
+    };
 
     const launchGdb = async () => {
-      await waitForPort(GD_LINK_GDB_PORT, SERVER_READY_TIMEOUT_MS, () => serverChild && !serverChild.killed && serverChild.exitCode === null);
+      let lastErr = null;
+      for (let attempt = 0; attempt < SERVER_MAX_ATTEMPTS; attempt++) {
+        try { await startServer(attempt); lastErr = null; break; }
+        catch (err) {
+          lastErr = err;
+          if (settled || task.cancelRequested || task.timedOut) return;
+          killTree(serverChild);
+          serverChild = null;
+          this.child = null;
+          if (attempt + 1 < SERVER_MAX_ATTEMPTS) {
+            this.append('\n[提示] 首次连接未就绪，正在尝试连接-under-reset / 100 kHz 重试…\n');
+            await new Promise(r => setTimeout(r, 700));
+          }
+        }
+      }
+      if (lastErr) { fail(lastErr); return; }
       if (settled) return;
       this.setStage('连接 GDB 客户端…', 20);
       this.append(`\n$ ${slash(plan.gdb)} --interpreter=mi2 --nx --nh\n`);
@@ -324,16 +360,28 @@ class RttDownloadGateway {
         env: { ...process.env, PYTHONIOENCODING: 'utf-8' }
       });
       this.gdbChild = gdbChild;
+      // 连接建立时 GDB 会打印目标当前停机位置（尚未烧录，属于无关信息），
+      // 且部分 GD-Link GDB Server 握手阶段会产生非致命的 packet error 提示。
+      let connecting = true;
+      const forwardGdbText = raw => {
+        for (const line of cleanLog(raw).split('\n')) {
+          if (!line.trim()) continue;
+          if (/Ignoring packet error/i.test(line)) continue;
+          if (connecting && /^(?:(?:0x[0-9a-fA-F]+\s+in\s+)?[A-Za-z_][A-Za-z0-9_]*\s*\(|\d+\s+)/.test(line)) continue;
+          this.append(`${line}\n`);
+        }
+      };
       mi = new GdbMiClient(gdbChild, {
         onRecord: record => {
           if (record.type === 'console' || record.type === 'target' || record.type === 'log') {
-            if (record.text) this.append(record.text);
+            if (record.text) forwardGdbText(record.text);
           }
-        }
+        },
+        onStderr: chunk => forwardGdbText(chunk)
       });
       gdbChild.once('error', err => { if (!settled) fail(err); });
       gdbChild.once('close', (code, signal) => {
-        if (!settled && !task.cancelRequested && !task.timedOut) {
+        if (!settled && !finishing && !task.cancelRequested && !task.timedOut) {
           fail(new Error(`GDB 客户端提前退出（${code === null ? signal || '未知' : code}）`));
         }
       });
@@ -345,12 +393,26 @@ class RttDownloadGateway {
       await step('-gdb-set mi-async on', 8000);
       await step(`-file-exec-and-symbols "${slash(elfPath)}"`, 15000);
       this.setStage('连接目标芯片…', 28);
-      await step(`-target-select extended-remote 127.0.0.1:${GD_LINK_GDB_PORT}`, 25000);
+      // 使用 target remote（而非 extended-remote）：GD-Link GDB Server 1.7.x 在
+      // extended-remote 握手时会返回非预期停止包，导致 GDB 打印 "Ignoring packet error"。
+      await step(`-target-select remote 127.0.0.1:${GD_LINK_GDB_PORT}`, 25000);
+      connecting = false;
       this.setStage('擦除并写入 Flash…', 50);
-      await step('-target-download', 90000);
+      const loaded = await step('-target-download', 90000);
+      const loadSize = Number(loaded.results && loaded.results['load-size']);
+      if (Number.isFinite(loadSize) && loadSize > 0) {
+        task.loadSize = loadSize;
+        if (!task.flashSize) task.flashSize = loadSize;
+        this.append(`# 实际写入 Flash: ${loadSize} B\n`);
+      }
       this.setStage('启动目标程序…', 95);
       try { await step('-exec-continue', 8000); }
       catch (err) { this.append(`\n[提示] 下载成功，但自动启动目标失败: ${err.message}\n`); }
+      // 先 detach 让 GDB Server 释放 CMSIS-DAP / JTAG 链路，再结束进程，避免连续下载时探针忙
+      finishing = true;
+      if (mi && !mi.closed) {
+        try { await mi.send('-target-detach', { timeoutMs: 1500 }); } catch { /* ignore */ }
+      }
       done(0, null);
     };
     launchGdb().catch(err => { if (!settled) fail(err); });

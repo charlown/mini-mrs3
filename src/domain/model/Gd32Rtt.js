@@ -107,14 +107,14 @@ class RttBuildTask {
 /** 固件下载（烧录）任务快照（GD-Link GDB Server 或 OpenOCD） */
 class RttDownloadTask {
   constructor({
-    id, bspId, bspName, elf, status, startedAt, finishedAt = null, durationMs = null,
+    id, bspId, bspName, bspPath = null, elf, status, startedAt, finishedAt = null, durationMs = null,
     exitCode = null, cancelRequested = false, stage = '', progress = 0, error = null, log = '',
-    backend = 'openocd'
+    backend = 'openocd', flashSize = null, loadSize = null
   }) {
     Object.assign(this, {
-      id, action: 'download', bspId, bspName, elf, status, startedAt, finishedAt,
+      id, action: 'download', bspId, bspName, bspPath, elf, status, startedAt, finishedAt,
       durationMs, exitCode, cancelRequested: !!cancelRequested, stage, progress,
-      error, log: log || '', backend
+      error, log: log || '', backend, flashSize, loadSize
     });
   }
   toDTO() {

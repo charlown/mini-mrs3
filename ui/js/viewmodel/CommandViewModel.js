@@ -17,6 +17,7 @@ class CommandViewModel extends ViewModel {
       case 'openProject': return this.app.openFolderDialog();
       case 'build': return this.rtt.build('build');
       case 'rebuild': return this.rtt.build('build');
+      case 'buildDownload': return this.rtt.buildAndDownload();
       case 'download': return this.rtt.download();
       case 'downloadCancel': return this.rtt.cancelDownload();
       case 'clean': return this.rtt.build('clean');
