@@ -110,7 +110,7 @@ class ElectronShell {
       width, height, minWidth: 900, minHeight: 600,
       frame: false, show: false,
       backgroundColor: this.config.theme === 'light' ? '#ffffff' : '#1e1e1e',
-      title: 'Gigadevice Studio',
+      title: 'RTTForGigadeviceStudio',
       webPreferences: {
         preload: path.join(this.root, 'preload.js'),
         contextIsolation: true,

@@ -2,7 +2,7 @@
 setlocal
 cd /d "%~dp0"
 
-rem Build portable directory edition (no self-extraction): output GigadeviceStudio-portable\
+rem Build portable directory edition (no self-extraction): output RTTForGigadeviceStudio-portable\
 set "ELECTRON_RUN_AS_NODE="
 set "CSC_IDENTITY_AUTO_DISCOVERY=false"
 set "ELECTRON_BUILDER_BINARIES_MIRROR=https://npmmirror.com/mirrors/electron-builder-binaries/"
@@ -23,15 +23,16 @@ if errorlevel 1 (
   exit /b 1
 )
 
-if exist "GigadeviceStudio-portable" rmdir /s /q "GigadeviceStudio-portable"
-xcopy "dist\win-unpacked" "GigadeviceStudio-portable" /e /i /q /y >nul
+if exist "RTTForGigadeviceStudio-portable" rmdir /s /q "RTTForGigadeviceStudio-portable"
+xcopy "dist\win-unpacked" "RTTForGigadeviceStudio-portable" /e /i /q /y >nul
 if errorlevel 1 (
   echo Copy portable folder failed.
   exit /b 1
 )
-if exist "GigadeviceStudio-portable\Gigadevice Studio.exe" (
-  ren "GigadeviceStudio-portable\Gigadevice Studio.exe" "GigadeviceStudio.exe"
+if not exist "RTTForGigadeviceStudio-portable\RTTForGigadeviceStudio.exe" (
+  echo Portable exe not found in dist output.
+  exit /b 1
 )
 echo.
-echo Output: %~dp0GigadeviceStudio-portable\GigadeviceStudio.exe
+echo Output: %~dp0RTTForGigadeviceStudio-portable\RTTForGigadeviceStudio.exe
 endlocal

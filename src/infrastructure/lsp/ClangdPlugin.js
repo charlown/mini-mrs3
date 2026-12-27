@@ -2,7 +2,7 @@
 /**
  * 基础设施：clangd 插件定位与安装。
  * 查找顺序：自定义路径 → 环境变量 → 应用 vendor/clangd → exe 同目录/上级 vendor/clangd
- * → 用户插件目录（%APPDATA%/GigadeviceStudio/plugins）→ 工作区 toolchain/clangd → 系统 PATH。
+ * → 用户插件目录（%APPDATA%/RTTForGigadeviceStudio/plugins）→ 工作区 toolchain/clangd → 系统 PATH。
  * 安装：从 PyPI 的 clangd wheel（或本地 zip/whl）解压 clangd.exe 与 lib/clang 资源头到用户插件目录。
  */
 'use strict';
@@ -126,7 +126,7 @@ function locateClangd(opts = {}) {
 function httpGetBuffer(url, redirects = 0) {
   return new Promise((resolve, reject) => {
     const mod = url.startsWith('https:') ? https : http;
-    const req = mod.get(url, { headers: { 'User-Agent': 'GigadeviceStudio/3.0', Accept: '*/*' } }, res => {
+    const req = mod.get(url, { headers: { 'User-Agent': 'RTTForGigadeviceStudio/3.0', Accept: '*/*' } }, res => {
       if ([301, 302, 303, 307, 308].includes(res.statusCode) && res.headers.location && redirects < 5) {
         res.resume();
         resolve(httpGetBuffer(new URL(res.headers.location, url).toString(), redirects + 1));
@@ -158,7 +158,7 @@ async function resolveWheelUrl() {
 function downloadFile(url, dest, onProgress, redirects = 0) {
   return new Promise((resolve, reject) => {
     const mod = url.startsWith('https:') ? https : http;
-    const req = mod.get(url, { headers: { 'User-Agent': 'GigadeviceStudio/3.0', Accept: '*/*' } }, res => {
+    const req = mod.get(url, { headers: { 'User-Agent': 'RTTForGigadeviceStudio/3.0', Accept: '*/*' } }, res => {
       if ([301, 302, 303, 307, 308].includes(res.statusCode) && res.headers.location && redirects < 5) {
         res.resume();
         resolve(downloadFile(new URL(res.headers.location, url).toString(), dest, onProgress, redirects + 1));

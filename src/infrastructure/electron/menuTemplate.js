@@ -91,7 +91,7 @@ function createMenuTemplate() {
       { label: '开发者工具', accelerator: 'F12', action: 'devtools' }
     ]},
     { label: '帮助(&H)', submenu: [
-      act('关于 Gigadevice Studio', 'about'),
+      act('关于 RTTForGigadeviceStudio', 'about'),
       act('键盘快捷键速查', 'shortcuts')
     ]}
   ];

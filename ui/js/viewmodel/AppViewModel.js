@@ -12,7 +12,7 @@ class AppViewModel extends ViewModel {
     this.state = new Observable({});
     this.appInfo = new Observable({});
     this.workspace = new Observable(null);
-    this.title = new Observable('Gigadevice Studio');
+    this.title = new Observable('RTTForGigadeviceStudio');
     this.activeView = new Observable('explorer');
     this.sidebarVisible = new Observable(true);
     this.panelVisible = new Observable(false);
@@ -103,7 +103,7 @@ class AppViewModel extends ViewModel {
 
   updateTitle() {
     const tab = this.services.editor && this.services.editor.activeTab();
-    const title = tab ? `${tab.dirty ? '● ' : ''}${tab.name} - Gigadevice Studio` : 'Gigadevice Studio';
+    const title = tab ? `${tab.dirty ? '● ' : ''}${tab.name} - RTTForGigadeviceStudio` : 'RTTForGigadeviceStudio';
     this.title.set(title);
   }
 
@@ -202,7 +202,7 @@ class AppViewModel extends ViewModel {
   log(line) {
     const entry = `[${new Date().toLocaleTimeString()}] ${line}`;
     this.logLines.add(entry);
-    if (this.services.build) this.services.build.appendLine(`[Gigadevice Studio] ${line}\n`, 'log-dim');
+    if (this.services.build) this.services.build.appendLine(`[RTTForGigadeviceStudio] ${line}\n`, 'log-dim');
   }
 
   registerCommands() {
@@ -269,7 +269,7 @@ class AppViewModel extends ViewModel {
       { id: 'lspStop', label: 'clangd: 停止语言服务', icon: 'stop', action: () => s.lsp && s.lsp.stop() },
       { id: 'lspInstall', label: 'clangd: 安装 / 更新插件', icon: 'download', action: () => s.lsp && s.lsp.install() },
       { id: 'showProblems', label: '显示问题面板', icon: 'warning', key: 'Ctrl+Shift+M', action: () => s.app.openPanel('problems') },
-      { id: 'about', label: '关于 Gigadevice Studio', icon: 'info', action: () => this.showAbout() },
+      { id: 'about', label: '关于 RTTForGigadeviceStudio', icon: 'info', action: () => this.showAbout() },
       { id: 'toggleLanguage', label: '切换界面语言 (中文 / English)', icon: 'settings', action: () => this.setConfig({ language: this.config().language === 'en-US' ? 'zh-CN' : 'en-US' }) },
       { id: 'shortcuts', label: '键盘快捷键速查', icon: 'keyboard', action: () => this.showShortcuts() }
     ];
@@ -348,7 +348,7 @@ class AppViewModel extends ViewModel {
         { label: '界面语言: 中文 / English', cmd: 'toggleLanguage' }
       ]},
       { label: '帮助', items: [
-        { label: '关于 Gigadevice Studio', cmd: 'about' },
+        { label: '关于 RTTForGigadeviceStudio', cmd: 'about' },
         { label: '键盘快捷键速查', cmd: 'shortcuts' }
       ]}
     ];
@@ -363,9 +363,9 @@ class AppViewModel extends ViewModel {
   showAbout() {
     const i = this.appInfo();
     const e = (this.services.rtt && this.services.rtt.env()) || {};
-    this.overlay.showInfo('关于 Gigadevice Studio', `
+    this.overlay.showInfo('关于 RTTForGigadeviceStudio', `
       <div style="text-align:center;padding:8px 0">
-        <div style="font-size:22px;font-weight:600;margin-bottom:6px">Gigadevice Studio</div>
+        <div style="font-size:22px;font-weight:600;margin-bottom:6px">RTTForGigadeviceStudio</div>
         <div class="dim">版本 ${i.version} · 基于 Miniblink / MiniElectron 的 GD32 RT-Thread 集成开发环境</div>
         <div class="dim" style="margin-top:10px">Electron ${i.electron} · Node ${i.node} · CodeMirror 6 · DDD + MVVM</div>
         <div class="dim" style="margin-top:6px">RT-Thread: ${U.esc((e.rttRoot || '-') + (e.rttVersion ? ' (v' + e.rttVersion + ')' : ''))}</div>

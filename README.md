@@ -1,6 +1,8 @@
-# Gigadevice Studio（mini-mrs3）
+# RTTForGigadeviceStudio（mini-mrs3）
 
 GD32 / RT-Thread 嵌入式集成开发环境（Windows x64）。主进程采用 **DDD 分层**，渲染层采用 **MVVM**，内核为 Miniblink（minielectron v34.5.8），内置 SCons 4.9.1 构建、GD-Link / CMSIS-DAP 下载调试、clangd 22.1.1 C/C++ 语言服务、中英文界面。
+
+> **免责声明**：程序和源码仅用于技术交流，如若侵权，请联系作者删除。
 
 > 开发规范（架构约束 + Git 提交规范）见 [AGENTS.md](AGENTS.md)。本 README 只说明**在一台新机器上克隆仓库后，需要准备哪些外部资源、按什么步骤把环境跑起来**。
 
@@ -30,7 +32,7 @@ GD32 / RT-Thread 嵌入式集成开发环境（Windows x64）。主进程采用 
 | `tools/scons-4.9.1.zip`（5.59MB） | 入库 | SCons 4.9.1 离线压缩包，随应用打包；外部 `vendor/scons` 缺失时首次按需解压到用户目录 |
 | `vendor/clangd/`（~58MB） | **不入库** | clangd 22.1.1 运行时（`bin/clangd.exe`）；C/C++ 语言服务需要 |
 | `node_modules/` | **不入库** | 仅重建 `ui/vendor/cm6.js` 时才需要（CodeMirror 6 包 + esbuild） |
-| `build/electron-dist/`、`dist/`、`GigadeviceStudio-portable/`、`GigadeviceStudio.exe` | **不入库** | Minielectron 运行时副本与打包产物 |
+| `build/electron-dist/`、`dist/`、`RTTForGigadeviceStudio-portable/`、`RTTForGigadeviceStudio.exe` | **不入库** | Minielectron 运行时副本与打包产物 |
 | `tools/e2e-result.json` | **不入库** | E2E 运行结果 |
 | GD32 工作区（`rtt/` + `toolchain/` + `debugger/`，其中工具链约 4GB） | **不在仓库内** | 独立的 RT-Thread 源码/GD32 BSP/编译器/调试器目录，由应用按路径加载 |
 
@@ -93,7 +95,7 @@ git config --get core.hooksPath      # 应为 tools/git-hooks（随仓库配置�
 1. 环境变量 `GD32_SCONS_VENDOR` 指定的目录；
 2. `GD32_STUDIO_ROOT`、`PORTABLE_EXECUTABLE_DIR`、exe 所在目录、当前目录、用户目录及其上级（最多 5 层）下的 `vendor/scons`；
 3. 应用根目录 / 工作区根下的 `vendor/scons`；
-4. **兜底**：如果以上都没有，会自动把随包分发的 `tools/scons-4.9.1.zip`（5.59MB，已随源码和打包产物提供）解压到 `%APPDATA%\GigadeviceStudio\vendor\scons`，之后直接使用，无需联网。
+4. **兜底**：如果以上都没有，会自动把随包分发的 `tools/scons-4.9.1.zip`（5.59MB，已随源码和打包产物提供）解压到 `%APPDATA%\RTTForGigadeviceStudio\vendor\scons`，之后直接使用，无需联网。
 
 如需自行替换/升级 SCons，可从旧机器拷贝 `vendor/scons/`（含 `SCons/`、`bin/`、`scons-4.9.1.dist-info/`）到仓库根，或安装到自定义位置后用 `GD32_SCONS_VENDOR` 指向：
 
@@ -108,7 +110,7 @@ pip install --target vendor\scons scons==4.9.1
 任选一种方式：
 
 - **拷贝**：从旧机器拷贝 `vendor/clangd/`（含 `bin/clangd.exe`、`lib/`）到 `mini-mrs3/vendor/clangd/`；
-- **应用内安装**：先按 3.6 启动应用，打开「设置 → 插件 · clangd」点击「安装 / 更新」，自动从 PyPI 下载 clangd 并安装到用户插件目录 `%APPDATA%\GigadeviceStudio\plugins\clangd-<版本>`；
+- **应用内安装**：先按 3.6 启动应用，打开「设置 → 插件 · clangd」点击「安装 / 更新」，自动从 PyPI 下载 clangd 并安装到用户插件目录 `%APPDATA%\RTTForGigadeviceStudio\plugins\clangd-<版本>`；
 - **指定路径**：设置页「可执行文件」填写自定义路径，或设置环境变量 `GD32_CLANGD_PATH` / `CLANGD_PATH`。
 
 查找优先级（先命中先用）：自定义路径 → 环境变量 → 应用 `vendor/clangd` → exe 同目录及上级 `vendor/clangd`（最多向上 4 层）→ 用户插件目录 `plugins/clangd*` → 工作区 `toolchain/clangd` → 系统 PATH。
@@ -179,8 +181,8 @@ set ELECTRON_RUN_AS_NODE=
 **打包交付物**：
 
 ```bat
-build-dir.bat   :: 目录版，输出 GigadeviceStudio-portable\GigadeviceStudio.exe
-build-exe.bat   :: 单文件便携版，输出 GigadeviceStudio.exe
+build-dir.bat   :: 目录版，输出 RTTForGigadeviceStudio-portable\RTTForGigadeviceStudio.exe
+build-exe.bat   :: 单文件便携版，输出 RTTForGigadeviceStudio.exe
 ```
 
 - 首次运行 electron-builder 会联网下载工具（脚本已配 npmmirror 镜像），之后走缓存；
@@ -200,7 +202,7 @@ build-exe.bat   :: 单文件便携版，输出 GigadeviceStudio.exe
 | 构建提示「BSP 驱动包不完整」 | 该 BSP 的 `packages/` 下缺少对应 GD32 驱动包，离线安装驱动包后重试 |
 | 提示「未检测到 GD-Link / CMSIS-DAP 调试探针」 | 检查调试器 USB 连接、驱动与 `<工作区>/debugger` 下的 GDB Server |
 | 组件状态显示不全（工具链/调试器/BSP 数量不对） | 当前默认工作区不是 GD32 工作区。设置 `GD32_ROOT`，或在「工作区管理」中添加正确路径 |
-| clangd 首次索引慢 / 无诊断 | 首次会为当前 BSP 干跑 SCons 生成 `compile_commands.json`（缓存在 `%APPDATA%\GigadeviceStudio\lsp\compile-db\<hash>`），等待索引完成 |
+| clangd 首次索引慢 / 无诊断 | 首次会为当前 BSP 干跑 SCons 生成 `compile_commands.json`（缓存在 `%APPDATA%\RTTForGigadeviceStudio\lsp\compile-db\<hash>`），等待索引完成 |
 | 格式化后注释被重排 | 工程无 `.clang-format` 时 clangd 回退 LLVM 风格；在工程根目录放置 `.clang-format` 即可固定团队风格 |
 | 修改提交被拦截 | 提交前钩子会跑架构守护 `check-architecture.js` 与 JS 语法检查、校验提交信息模板（`## 功能变更` + `## 文件变更` 的 新增/修改/删除 三节）。按提示修复后用 `node tools/git-commit.js` 提交，详见 [AGENTS.md](AGENTS.md) |
 | `git status` 看不到 vendor/build 等目录 | 属正常：它们在 `.gitignore` 中被排除，不参与版本管理 |

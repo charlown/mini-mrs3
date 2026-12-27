@@ -128,7 +128,7 @@ class SettingsView {
       </div>
       <div class="settings-header">关于</div>
       <div class="settings-about">
-        <div>Gigadevice Studio <b>${info.version}</b></div>
+        <div>RTTForGigadeviceStudio <b>${info.version}</b></div>
         <div>内核: minielectron-v34.5.8-win32-x64.exe</div>
         <div>定位: 仅支持 GD32 芯片 RT-Thread 开发（SCons 构建 · GD-Link/CMSIS-DAP 调试 · GDB/MI）</div>
         <div>Electron ${info.electron} · Node ${info.node}</div>

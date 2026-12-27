@@ -1,4 +1,4 @@
-# Gigadevice Studio — AI 开发规则（必须遵守）
+# RTTForGigadeviceStudio — AI 开发规则（必须遵守）
 
 本文件是 AI 在本仓库开发时的强制规则。任何改动都必须同时满足：**整体 DDD 架构**、**UI 层 MVVM 架构**、**Git 提交规范**。违反规则的提交会被本地钩子拦截。
 
@@ -106,4 +106,4 @@ node tools/git-commit.js -t feat -s lsp -m "clangd 支持悬停文档" -f "新�
 1. `node tools/check-architecture.js`（DDD + MVVM 分层约束）
 2. 对改动的 JS 执行 `node --check <file>`（pre-commit 也会做）
 3. 涉及界面/主进程联动的改动，运行 E2E：`env -u ELECTRON_RUN_AS_NODE "<minielectron.exe>" . --e2e`，结果看 `tools/e2e-result.json`（`errors` 为空）。
-4. 涉及交付物时重新打包：`cmd /c build-dir.bat` 与 `cmd /c build-exe.bat`（产物位于 `GigadeviceStudio-portable/` 与 `GigadeviceStudio.exe`，不入库）。
+4. 涉及交付物时重新打包：`cmd /c build-dir.bat` 与 `cmd /c build-exe.bat`（产物位于 `RTTForGigadeviceStudio-portable/` 与 `RTTForGigadeviceStudio.exe`，不入库）。

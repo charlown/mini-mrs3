@@ -1,4 +1,4 @@
-/* Gigadevice Studio - 渲染进程 MVVM 组合根（GD32 RT-Thread 开发环境） */
+/* RTTForGigadeviceStudio - 渲染进程 MVVM 组合根（GD32 RT-Thread 开发环境） */
 'use strict';
 
 class MvvmBootstrap {
@@ -88,7 +88,7 @@ class MvvmBootstrap {
     debug.subscribeEvents();
     terminal.subscribeEvents();
     serial.subscribeEvents();
-    app.log(`Gigadevice Studio ${app.appInfo().version} 已启动 | DDD + MVVM 架构`);
+    app.log(`RTTForGigadeviceStudio ${app.appInfo().version} 已启动 | DDD + MVVM 架构`);
     app.log(`内核: ${app.appInfo().exe}`);
     const info = app.appInfo();
     if (info.toolchainDir) app.log(`工具链目录: ${info.toolchainDir}`);

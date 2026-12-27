@@ -475,7 +475,7 @@ kbd {
 .toast.info { border-left: 3px solid var(--accent); }
 .toast.fade { opacity: 0; transform: translateY(6px); }
 
-/* ==================== Gigadevice Studio 嵌入式 IDE 视觉 ==================== */
+/* ==================== RTTForGigadeviceStudio 嵌入式 IDE 视觉 ==================== */
 :root, :root[data-theme="dark"] {
   --ide-header: #1b2733;
   --ide-toolbar-bg: #253340;

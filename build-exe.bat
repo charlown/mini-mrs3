@@ -23,7 +23,7 @@ if errorlevel 1 (
   exit /b 1
 )
 
-copy /y "dist\GigadeviceStudio.exe" "GigadeviceStudio.exe" >nul
+copy /y "dist\RTTForGigadeviceStudio.exe" "RTTForGigadeviceStudio.exe" >nul
 echo.
-echo Output: %~dp0GigadeviceStudio.exe
+echo Output: %~dp0RTTForGigadeviceStudio.exe
 endlocal

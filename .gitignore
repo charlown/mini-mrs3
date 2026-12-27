@@ -9,8 +9,8 @@ node_modules/
 # 构建 / 打包产物
 build/
 dist/
-GigadeviceStudio-portable/
-GigadeviceStudio.exe
+RTTForGigadeviceStudio-portable/
+RTTForGigadeviceStudio.exe
 
 # 运行与测试产物
 tools/e2e-result.json

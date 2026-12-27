@@ -190,7 +190,7 @@ class ClangdGateway {
 
       const params = {
         processId: process.pid,
-        clientInfo: { name: 'GigadeviceStudio', version: '3.0.0' },
+        clientInfo: { name: 'RTTForGigadeviceStudio', version: '3.0.0' },
         rootPath: root,
         rootUri: pathToUri(root),
         workspaceFolders: [{ uri: pathToUri(root), name: path.basename(root) }],
