@@ -232,7 +232,9 @@ class Gd32RttRepository {
     return {
       exe: e.openocd.exe, scripts: e.openocd.scripts, config: slash(config),
       interface: interfaceCfg ? slash(interfaceCfg) : null,
-      commands: this.selector.openocdProgramCommands(bsp)
+      commands: this.selector.openocdProgramCommands(bsp),
+      speedKhz: this.selector.openocdSpeedKhz(bsp),
+      speedFallbackKhz: this.selector.openocdSpeedFallback(bsp)
     };
   }
 

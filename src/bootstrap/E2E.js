@@ -642,7 +642,8 @@ async function run(container) {
 
   // 主进程侧自检：验证下载判定不会因 OpenOCD 文本标记而误报"假成功"
   try {
-    const { RttDownloadGateway } = require('../infrastructure/rtt/RttDownloadGateway');
+    const { RttDownloadGateway, isOpenocdLinkStageFailure } = require('../infrastructure/rtt/RttDownloadGateway');
+    const { Gd32ToolchainSelector } = require('../domain/service/Gd32ToolchainSelector');
     const gw = new RttDownloadGateway({ repo: {}, getConfig: () => ({}) });
     const tmp = path.join(os.tmpdir(), 'gigadevice-verify-e2e');
     fs.mkdirSync(tmp, { recursive: true });
@@ -669,6 +670,25 @@ async function run(container) {
     cases.chunkPass = gw.verifyOpenocdReadback(chunkLog, good, rb, { chunked: true }).ok;
     cases.chunkNoRead = !gw.verifyOpenocdReadback(chunkLog.replace('GS_PROGRESS_READ 5 5', ''), good, rb, { chunked: true }).ok;
     try { fs.unlinkSync(rb); } catch (_) {}
+    // GD32VW55x 自动选速与连接失败自动降速重试自检
+    const sel = new Gd32ToolchainSelector();
+    const bspVw = { name: 'gd32vw553-lckfb', series: 'GD32VW55x', arch: 'risc-v' };
+    const bspVf = { name: 'gd32vf103r-start', series: 'GD32VF103', arch: 'risc-v' };
+    cases.vwSpeed12000 = sel.openocdSpeedKhz(bspVw) === 12000;
+    cases.vfSpeedDefault = sel.openocdSpeedKhz(bspVf) === null;
+    cases.vwSpeedFallback = JSON.stringify(sel.openocdSpeedFallback(bspVw)) === JSON.stringify([12000, 8000, 4000, null]);
+    const linkFailLog = 'Error: [riscv.cpu] Examination failed\nfailed read at 0x10, status=1\n';
+    cases.linkFailureRetryable = isOpenocdLinkStageFailure(linkFailLog) && !isOpenocdLinkStageFailure(baseLog);
+    cases.noRetryAfterWrite = !isOpenocdLinkStageFailure(linkFailLog + '** Programming Started **\n');
+    const cfgIn = path.join(tmp, 'target.cfg');
+    const cfgOut = path.join(tmp, 'speed.cfg');
+    fs.writeFileSync(cfgIn, 'adapter driver cmsis-dap\nadapter speed     1000\ninit\nhalt\n');
+    const wroteCfg = gw.writeOpenocdSpeedConfig(cfgIn, 12000, cfgOut);
+    cases.speedConfigPatched = !!wroteCfg
+      && /adapter speed\s+12000/.test(fs.readFileSync(cfgOut, 'utf8'))
+      && /adapter speed\s+1000/.test(fs.readFileSync(cfgIn, 'utf8'));
+    try { fs.unlinkSync(cfgIn); } catch (_) {}
+    try { fs.unlinkSync(cfgOut); } catch (_) {}
     try { fs.rmdirSync(tmp); } catch (_) {}
     result.steps.downloadVerify = JSON.stringify(cases);
     if (Object.values(cases).some(v => !v)) result.errors.push('downloadVerify: failed to reject fake success');

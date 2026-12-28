@@ -28,6 +28,8 @@ const OPENOCD_FLASH_BASE = 0x08000000;
 const OPENOCD_FLASH_CHUNK = 0x1000;
 const OPENOCD_FLASH_SECTOR = 0x400;
 const OPENOCD_FLASH_SCRIPT = 'gd32vf103-flash.tcl';
+// OpenOCD 下载速率覆盖用的临时目标配置（位于 BSP 目录，下载结束即删除）
+const OPENOCD_SPEED_CFG = 'gd32-openocd-speed.cfg';
 const OPENOCD_PROGRESS_WRITE = 'GS_PROGRESS';
 const OPENOCD_PROGRESS_READ = 'GS_PROGRESS_READ';
 
@@ -74,6 +76,16 @@ function waitForPort(port, timeoutMs, isAlive) {
     };
     attempt();
   });
+}
+
+/**
+ * 判定 OpenOCD 失败是否发生在连接/探测阶段（尚未开始擦写 Flash）。
+ * 仅此类失败允许自动降速重试，避免写入中途失败后重复擦写 Flash。
+ */
+function isOpenocdLinkStageFailure(log) {
+  const text = cleanLog(log);
+  if (/Programming Started|Programming Finished|Flash 写入完成/i.test(text)) return false;
+  return /Examination failed|failed read at 0x[0-9a-f]+|JTAG scan chain interrogation failed|IR capture error|all zeroes|tap\/device not found|unable to find a matching .*device|no .*(cmsis|dap).*(found|device)|Error: init|init mode failed/i.test(text);
 }
 
 /** 从 OpenOCD 输出中提炼可读的失败原因（去掉冗长日志） */
@@ -680,14 +692,29 @@ class RttDownloadGateway {
   }
 
   /**
+   * 按指定速率覆盖目标 cfg 中的 adapter speed 并写入临时 cfg（位于 BSP 目录），
+   * 使定制 cfg 内置的 init 执行时即采用新速率。目标 cfg 无 adapter speed 行时返回 null。
+   */
+  writeOpenocdSpeedConfig(configPath, speedKhz, outPath) {
+    let text = '';
+    try { text = fs.readFileSync(configPath, 'utf8'); } catch { return null; }
+    if (!/^\s*adapter\s+speed\s+\S+/m.test(text)) return null;
+    const patched = text.replace(/^(\s*adapter\s+speed\s+)\S+/gm, `$1${Math.round(speedKhz)}`);
+    fs.writeFileSync(outPath, patched, 'utf8');
+    return outPath;
+  }
+
+  /**
    * OpenOCD 标准 CMSIS-DAP 烧录（GD32VF103 走 interface/cmsis-dap.cfg + target/gd32vf103.cfg）。
    * cwd 固定在 BSP 目录，使用相对文件名，避免中文/空格路径在 Tcl 中的转义问题。
    * 部分定制目标配置末尾自带 init，因此 gdb/tcl/telnet port 必须在 -f 之前设置。
    * GD32VF103 按 4 KB 分块写入/读回并输出真实字节进度；写后强制读回 Flash 逐字节比对，确认真实写入。
+   * GD32VW55x 通过临时 cfg 覆盖 adapter speed（默认 12000 kHz），连接/探测阶段失败时按速度阶梯自动降速重试。
    */
   startOpenocd(bspPath, target, task, finish) {
     const binPath = path.join(bspPath, 'rtthread.bin');
     const readbackPath = path.join(bspPath, OPENOCD_READBACK);
+    const speedCfgPath = path.join(bspPath, OPENOCD_SPEED_CFG);
     const commands = target.commands && target.commands.length
       ? target.commands : ['program {rtthread.elf} verify reset exit'];
     const chunked = commands.some(c => String(c).includes('{chunkedFlashVerify}'));
@@ -709,35 +736,24 @@ class RttDownloadGateway {
       }
       if (chunked) prepared = this.prepareChunkedFlash(bspPath, image);
     }
-    const args = [
-      '-s', slash(target.scripts),
-      '-c', 'gdb port disabled',
-      '-c', 'tcl port disabled',
-      '-c', 'telnet port disabled'
-    ];
-    if (target.interface) args.push('-f', slash(target.interface));
-    args.push('-f', slash(target.config));
-    if (prepared) {
-      args.push('-f', slash(prepared.scriptPath));
-    } else {
-      for (const cmd of commands) {
-        args.push('-c', String(cmd)
-          .replace(/\{readback\}/g, OPENOCD_READBACK)
-          .replace(/\{imageSize\}/g, image ? String(image.length) : '0'));
-      }
-    }
-    this.append(`$ openocd ${args.join(' ')}\n# cwd: ${slash(bspPath)}\n\n`);
-    let child = null;
+    // 分块脚本自带固定速率，不参与速度覆盖/重试；其余目标按 speedFallbackKhz 阶梯（null = cfg 默认）
+    const speedPlan = chunked
+      ? [null]
+      : (Array.isArray(target.speedFallbackKhz) && target.speedFallbackKhz.length
+        ? target.speedFallbackKhz
+        : [target.speedKhz ?? null]);
+    let attemptIndex = 0;
     let settled = false;
     const cleanup = () => {
       removeQuiet(readbackPath);
+      removeQuiet(speedCfgPath);
       if (prepared) {
         for (const p of prepared.files) removeQuiet(p);
         for (const p of prepared.readbackFiles) removeQuiet(p);
         removeQuiet(prepared.scriptPath);
       }
     };
-    const done = (code, signal, spawnError) => {
+    const finishAll = (code, signal, spawnError) => {
       if (settled) return;
       settled = true;
       let verify = { ok: true, reason: '' };
@@ -768,22 +784,78 @@ class RttDownloadGateway {
       cleanup();
       finish(verify.ok ? code : 1, signal, spawnError);
     };
-    try {
-      child = spawn(target.exe, args, {
-        cwd: bspPath, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe']
-      });
-    } catch (err) { done(null, null, err); return; }
-    this.child = child;
-    child.stdout.setEncoding('utf8');
-    child.stderr.setEncoding('utf8');
-    const onData = chunk => {
-      this.append(chunk);
-      this.observeOutput(chunk);
+    const runAttempt = () => {
+      const speedKhz = speedPlan[attemptIndex];
+      removeQuiet(speedCfgPath);
+      const args = [
+        '-s', slash(target.scripts),
+        '-c', 'gdb port disabled',
+        '-c', 'tcl port disabled',
+        '-c', 'telnet port disabled'
+      ];
+      if (target.interface) args.push('-f', slash(target.interface));
+      let configPath = slash(target.config);
+      let speedApplied = false;
+      if (speedKhz !== null && speedKhz !== undefined) {
+        const patched = this.writeOpenocdSpeedConfig(target.config, speedKhz, speedCfgPath);
+        if (patched) { configPath = slash(patched); speedApplied = true; }
+      }
+      args.push('-f', configPath);
+      if (prepared) {
+        args.push('-f', slash(prepared.scriptPath));
+      } else {
+        for (const cmd of commands) {
+          args.push('-c', String(cmd)
+            .replace(/\{readback\}/g, OPENOCD_READBACK)
+            .replace(/\{imageSize\}/g, image ? String(image.length) : '0'));
+        }
+      }
+      this.append(`$ openocd ${args.join(' ')}\n# cwd: ${slash(bspPath)}\n`);
+      if (speedKhz !== null && speedKhz !== undefined) {
+        this.append(speedApplied
+          ? `# OpenOCD adapter speed: ${speedKhz} kHz（覆盖目标配置默认值）\n\n`
+          : `# 目标配置无 adapter speed 行，请求的 ${speedKhz} kHz 未生效，沿用默认速度\n\n`);
+      } else {
+        this.append('\n');
+      }
+      let attemptSettled = false;
+      const attemptDone = (code, signal, spawnError) => {
+        if (attemptSettled || settled) return;
+        attemptSettled = true;
+        const canRetry = !spawnError && !task.cancelRequested && !task.timedOut
+          && attemptIndex < speedPlan.length - 1
+          && isOpenocdLinkStageFailure(task.log);
+        if (canRetry) {
+          attemptIndex += 1;
+          const nextKhz = speedPlan[attemptIndex];
+          this.append(`\n[自动降速重试] 连接/探测阶段失败，改用 ${nextKhz === null || nextKhz === undefined ? '目标配置默认速率' : `${nextKhz} kHz`} 重试…\n`);
+          this.scanTail = '';
+          this.progressTail = '';
+          this.setStage('连接重试中（自动降速）…', 12);
+          runAttempt();
+          return;
+        }
+        finishAll(code, signal, spawnError);
+      };
+      let child = null;
+      try {
+        child = spawn(target.exe, args, {
+          cwd: bspPath, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe']
+        });
+      } catch (err) { attemptDone(null, null, err); return; }
+      this.child = child;
+      child.stdout.setEncoding('utf8');
+      child.stderr.setEncoding('utf8');
+      const onData = chunk => {
+        this.append(chunk);
+        this.observeOutput(chunk);
+      };
+      child.stdout.on('data', onData);
+      child.stderr.on('data', onData);
+      child.once('error', err => attemptDone(null, null, err));
+      child.once('close', (code, signal) => attemptDone(code, signal, null));
     };
-    child.stdout.on('data', onData);
-    child.stderr.on('data', onData);
-    child.once('error', err => done(null, null, err));
-    child.once('close', (code, signal) => done(code, signal, null));
+    runAttempt();
   }
 
   /**
@@ -867,4 +939,4 @@ class RttDownloadGateway {
   }
 }
 
-module.exports = { RttDownloadGateway };
+module.exports = { RttDownloadGateway, isOpenocdLinkStageFailure };

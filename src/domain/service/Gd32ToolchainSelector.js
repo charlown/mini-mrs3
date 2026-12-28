@@ -5,6 +5,10 @@
 const C23_BOOL_CONFLICT_SERIES = new Set(['gd32f10x', 'gd32f20x', 'gd32f3x0']);
 // GD32VF103 系列为 128 KB Flash，RT-Thread 默认 BSP 的 -O0 且未开启函数/数据段分离会溢出
 const SMALL_FLASH_RISCV_BOARD = /^gd32vf103/i;
+// GD32VW55x OpenOCD 速率（kHz）：WCH-LinkE DAP / CMSIS-DAP 实测 12–30 MHz 命中固件最高有效分频档，
+// 取 12000 kHz 留裕量；目标 cfg 默认仅 1000 kHz。连接/探测阶段失败时按阶梯自动降速重试，null 表示回退 cfg 默认。
+const GD32VW55X_SPEED_KHZ = 12000;
+const GD32VW55X_SPEED_FALLBACK_KHZ = [12000, 8000, 4000, null];
 // GD-Link（GDB Server -device / GDLink_CLI 脚本 sd）支持的芯片型号（仅列确定可映射的 BSP 系列）
 const GD_LINK_PART_NO_BY_PREFIX = [
   ['gd32vf103r', 'GD32VF103RBT6'],
@@ -52,6 +56,22 @@ class Gd32ToolchainSelector {
   openocdInterfaceName(bsp) {
     if (!bsp) return null;
     return /^gd32vf103/.test(String(bsp.series || '').toLowerCase()) ? 'interface/cmsis-dap.cfg' : null;
+  }
+
+  /** 是否为 GD32VW55x（VW553 等）系列 BSP */
+  isGd32Vw55x(bsp) {
+    if (!bsp) return false;
+    return /^gd32vw55x/i.test(String(bsp.series || '')) || /^gd32vw553/i.test(String(bsp.name || ''));
+  }
+
+  /** OpenOCD 烧录速率（kHz）：GD32VW55x 使用实测最快档 12000 kHz；其余返回 null（沿用目标配置默认） */
+  openocdSpeedKhz(bsp) {
+    return this.isGd32Vw55x(bsp) ? GD32VW55X_SPEED_KHZ : null;
+  }
+
+  /** OpenOCD 速率回退阶梯：连接/探测阶段失败时逐档降速重试，最后回退到目标配置默认速度（null） */
+  openocdSpeedFallback(bsp) {
+    return this.isGd32Vw55x(bsp) ? GD32VW55X_SPEED_FALLBACK_KHZ.slice() : [];
   }
 
   /** OpenOCD 烧录策略：GD32VF103 按块写入并逐块读回，输出真实字节进度并逐字节校验 */
