@@ -11,6 +11,7 @@ class RttModel {
   cancel() { return this.api.invoke('rttCancel'); }
   task() { return this.api.invoke('rttTask'); }
   openBsp(opts) { return this.api.invoke('rttOpenBsp', opts); }
+  compiledSources(opts) { return this.api.invoke('rttCompiledSources', opts); }
   debugStart(opts) { return this.api.invoke('rttDebugStart', opts); }
   debugAction(action, arg) { return this.api.invoke('rttDebugAction', action, arg); }
   debugStop() { return this.api.invoke('rttDebugStop'); }

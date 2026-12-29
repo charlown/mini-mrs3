@@ -134,6 +134,62 @@ async function run(container) {
   await step('openFile', '(async()=>{const p=MVVM.app.workspace().replace(/\\\\/g,"/")+"/applications/main.c";await MVVM.app.openFile(p);await new Promise(r=>setTimeout(r,300));return JSON.stringify({tabs:MVVM.editor.tabs().length,lines:MVVM.editor.activeView().state.doc.lines,tokens:document.querySelectorAll(".cm-editor span").length,active:(MVVM.editor.activeTab()||{}).name});})()');
   await step('rttBuild', '(async()=>{await MVVM.rtt.build("build");for(let i=0;i<300&&MVVM.rtt.busy();i++)await new Promise(r=>setTimeout(r,500));await new Promise(r=>setTimeout(r,400));const t=MVVM.rtt.task();const log=(t&&t.log)||"";return JSON.stringify({status:t&&t.status,exit:t&&t.exitCode,ms:t&&t.durationMs,elf:!!(t&&t.artifacts&&t.artifacts.elf),elfSize:t&&t.artifacts&&t.artifacts.elf&&t.artifacts.elf.size,statusText:((document.getElementById("gh-status")||{}).textContent)||"",detailText:((document.getElementById("gh-detail")||{}).innerText||"").replace(/\\s+/g," ").slice(0,260),logTail:log.slice(-160)});})()');
   await step('riscvBuild', '(async()=>{MVVM.rtt.selectBsp("risc-v/gd32vf103r-start");await new Promise(r=>setTimeout(r,180));await MVVM.rtt.build("build");for(let i=0;i<300&&MVVM.rtt.busy();i++)await new Promise(r=>setTimeout(r,500));await new Promise(r=>setTimeout(r,300));const t=MVVM.rtt.task();const log=(t&&t.log)||"";const m=log.match(/flash:\\s+(\\d+)\\s+B/);const flash=m?Number(m[1]):null;MVVM.rtt.selectBsp("arm/gd32103c-eval");await new Promise(r=>setTimeout(r,120));return JSON.stringify({status:t&&t.status,exit:t&&t.exitCode,flash,optimized:log.includes("尺寸优化"),elf:!!(t&&t.artifacts&&t.artifacts.elf),bin:t&&t.artifacts&&t.artifacts.bin&&t.artifacts.bin.size,logTail:log.slice(-220)});})()');
+  await step('explorerCompiledSources', `(async()=>{
+    const sleep = ms => new Promise(r=>setTimeout(r,ms));
+    MVVM.app.showView('explorer');
+    let state = null;
+    for (let i=0; i<200; i++) {
+      state = MVVM.explorer.compiled();
+      if (state && document.querySelector('.tree-row.tree-virtual-root')) break;
+      await sleep(500);
+    }
+    await sleep(300);
+    const rootRow = document.querySelector('.tree-row.tree-virtual-root');
+    // 展开全部编译目录后统计可见文件节点与 DOM 行，验证树形渲染与分组完整
+    const dirs = [];
+    const collectDirs = list => (list || []).forEach(n => { if (n.type === 'dir') { dirs.push(n.path); collectDirs(n.children); } });
+    collectDirs(MVVM.explorer._compiledTree);
+    for (const d of dirs) MVVM.explorer.compiledExpanded.add(d);
+    await MVVM.explorer.rebuildTree();
+    await sleep(150);
+    const nodes = MVVM.explorer.visibleNodes();
+    const domRows = document.querySelectorAll('.tree-row').length;
+    const compiledFiles = (MVVM.explorer._compiledFiles || []);
+    const ws = String(MVVM.app.workspace() || '').replace(/\\\\/g, '/').toLowerCase();
+    const external = compiledFiles.filter(f => !String(f).toLowerCase().startsWith(ws + '/'));
+    const example = MVVM.explorer.buildCompiledTree(['E:/w/rtt/src/thread.c','E:/w/rtt/src/klibc/kstring.c','E:/w/rtt/libcpu/risc-v/common/cpuport.c','E:/w/X/MSDK/plf/src/dsp.c','E:/w/X/MSDK/plf/src/time/systime.c']);
+    const rttNode = example.find(n => n.name === 'rtt');
+    const srcNode = rttNode ? (rttNode.children || []).find(c => c.name === 'src') : null;
+    const srcKids = srcNode ? (srcNode.children || []).map(c => c.name) : [];
+    const treeOk = example.length === 2 && !!rttNode
+      && (rttNode.children || []).some(c => c.name === 'libcpu/risc-v/common')
+      && srcKids.includes('klibc') && srcKids.includes('thread.c')
+      && (example[1].name || '').startsWith('X/MSDK/');
+    return JSON.stringify({
+      count: state && state.count,
+      rowExists: !!rootRow,
+      rowName: rootRow ? ((rootRow.querySelector('.tree-name') || {}).textContent || '') : '',
+      visibleCompiled: nodes.filter(n => n.scope === 'compiled' && n.type === 'file').length,
+      domRows,
+      nodeCount: nodes.length,
+      externalCount: external.length,
+      hasExternalSource: external.some(f => {
+        const s = String(f).toLowerCase();
+        return s.includes('/rtt/src/') || s.includes('/rtt/components/') || s.includes('/rtt/libcpu/');
+      }),
+      treeOk
+    });
+  })()`);
+  {
+    try {
+      const ec = JSON.parse(result.steps.explorerCompiledSources || '{}');
+      if (!ec.rowExists || !ec.count || ec.visibleCompiled !== ec.count || !ec.externalCount || !ec.treeOk || !ec.hasExternalSource || ec.domRows !== ec.nodeCount) {
+        result.errors.push('explorerCompiledSources: ' + JSON.stringify(ec));
+      }
+    } catch (err) {
+      result.errors.push('explorerCompiledSources: ' + String(err && err.message || err));
+    }
+  }
   await step('riscvDownloadGdlink', `(async()=>{
     const root = MVVM.rtt.activeRoot();
     const env = await api.rttEnvironment({ root });
@@ -711,6 +767,16 @@ async function run(container) {
     vw.riscv64Target = cdb._patchRiscvForClangd(rv64Entries, { gcc: 'E:/x/riscv-none-elf-gcc.exe' }).target === 'riscv64-unknown-elf';
     const armEntries = [{ directory: 'E:/x', file: 'E:/x/a.c', arguments: ['E:/x/arm-none-eabi-gcc.exe', '-c', '-mcpu=cortex-m3', 'E:/x/a.c'] }];
     vw.armNotPatched = cdb._patchRiscvForClangd(armEntries, { gcc: 'E:/x/arm-none-eabi-gcc.exe' }).patched === false && armEntries[0].arguments.length === 4;
+    const dryOut = [
+      'riscv-none-embed-gcc -o build/trap.o -c -march=rv32imac board/trap_gcc.S',
+      'arm-none-eabi-gcc -o build/main.o -c -mcpu=cortex-m3 applications/main.c',
+      'arm-none-eabi-gcc -o build/main.o -c -mcpu=cortex-m3 applications/main.c',
+      'arm-none-eabi-gcc -o rtthread.elf obj1.o obj2.o'
+    ].join('\n');
+    const collected = cdb._collectSources(dryOut, 'E:/x/bsp');
+    vw.collectSources = collected.length === 2
+      && collected.some(s => /\/applications\/main\.c$/.test(s))
+      && collected.some(s => /\/board\/trap_gcc\.S$/.test(s));
     result.steps.clangdRiscvTarget = JSON.stringify(vw);
     if (Object.values(vw).some(v => !v)) result.errors.push('clangdRiscvTarget: failed');
   } catch (err) {

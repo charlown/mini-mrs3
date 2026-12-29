@@ -32,7 +32,7 @@ class MvvmBootstrap {
       fileModel: this.models.file, workbenchModel: this.models.workbench,
       overlay, app, editorPort
     });
-    const explorer = new ExplorerViewModel({ fileModel: this.models.file, overlay, app });
+    const explorer = new ExplorerViewModel({ fileModel: this.models.file, overlay, app, rttModel: this.models.rtt });
     const search = new SearchViewModel({
       fileModel: this.models.file, overlay, editor, explorer, app
     });

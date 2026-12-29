@@ -60,6 +60,7 @@ contextBridge.exposeInMainWorld('api', {
   rttCancel: () => call('rtt:cancel'),
   rttTask: () => call('rtt:task'),
   rttOpenBsp: (opts) => call('rtt:openBsp', opts),
+  rttCompiledSources: (opts) => call('rtt:compiledSources', opts),
   rttDebugStart: (opts) => call('rtt:debugStart', opts),
   rttDebugAction: (action, arg) => call('rtt:debugAction', { action, arg }),
   rttDebugStop: () => call('rtt:debugStop'),

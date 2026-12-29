@@ -2,6 +2,9 @@
 /* 应用服务：GD32 RT-Thread 环境盘点、SCons 构建与调试用例 */
 'use strict';
 
+const fs = require('fs');
+const path = require('path');
+
 class Gd32RttApplicationService {
   constructor({ container }) {
     this.c = container;
@@ -38,6 +41,34 @@ class Gd32RttApplicationService {
   async openBsp(opts = {}) {
     const { bsp } = this.resolveBsp(opts.bspId, opts.root);
     return { ok: true, path: bsp.path, bsp };
+  }
+
+  /**
+   * 收集指定 BSP 经 SCons 构建实际编译的源文件（含 C/C++ 与汇编），供工程资源管理器展示。
+   * 基于与 clangd 共享的 SCons 干跑编译数据库缓存（编译脚本/工具链变化时自动重建）。
+   */
+  async compiledSources(opts = {}) {
+    const folder = String(opts.path || '').trim();
+    if (!folder) return { ok: false, reason: 'empty', sources: [] };
+    let target = '';
+    try { target = path.resolve(folder); } catch (_) { return { ok: false, reason: 'invalid', sources: [] }; }
+    const isBsp = fs.existsSync(path.join(target, 'SConstruct'))
+      && fs.existsSync(path.join(target, 'rtconfig.py'));
+    if (!isBsp) return { ok: false, reason: 'not-bsp', sources: [] };
+    const key = p => path.resolve(String(p || '')).replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+    try {
+      const env = this.repo.scan(target);
+      const bsp = (env.bsps || []).find(b => key(b.path) === key(target));
+      if (!bsp) return { ok: false, reason: 'not-bsp', sources: [] };
+      const db = await this.c.get('clangdCompileDb').ensure({ bsp, env, scons: this.scons });
+      return {
+        ok: true, bspId: bsp.id, bspName: bsp.name, bspPath: bsp.path,
+        workspaceRoot: env.root || '', generated: !!db.generated,
+        sources: Array.isArray(db.sources) ? db.sources : []
+      };
+    } catch (err) {
+      return { ok: false, reason: 'error', error: err.message || String(err), sources: [] };
+    }
   }
 
   async debugStart(opts = {}) {

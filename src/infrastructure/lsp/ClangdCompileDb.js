@@ -16,7 +16,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { spawn, spawnSync } = require('child_process');
 
-const CACHE_VERSION = 2;
+const CACHE_VERSION = 3;
 const MAX_STDOUT = 8 * 1024 * 1024;
 const DRY_RUN_TIMEOUT_MS = 90000;
 
@@ -65,6 +65,7 @@ function spawnSyncQuiet(cmd, args) {
 class ClangdCompileDb {
   constructor({ userDir }) {
     this.userDir = userDir;
+    this._pending = new Map();
   }
 
   cacheDirFor(bspPath, workspaceRoot) {
@@ -87,9 +88,17 @@ class ClangdCompileDb {
    * @param {object} opts { bsp, env, scons, ensureFile? }
    * @returns {Promise<{dir,file,entries,queryDrivers,generated,error?}>}
    */
-  async ensure({ bsp, env, scons, ensureFile }) {
-    const bspPath = path.resolve(bsp.path);
-    const cacheDir = this.cacheDirFor(bspPath, env.root);
+  async ensure(opts) {
+    const bspPath = path.resolve(opts.bsp.path);
+    const cacheDir = this.cacheDirFor(bspPath, opts.env && opts.env.root);
+    // 同一缓存的并发调用（clangd 启动与资源管理器收集编译源文件）共享同一次干跑
+    if (this._pending.has(cacheDir)) return this._pending.get(cacheDir);
+    const job = this._ensureImpl(opts, bspPath, cacheDir);
+    this._pending.set(cacheDir, job);
+    try { return await job; } finally { this._pending.delete(cacheDir); }
+  }
+
+  async _ensureImpl({ bsp, env, scons, ensureFile }, bspPath, cacheDir) {
     const dbFile = path.join(cacheDir, 'compile_commands.json');
     const metaFile = path.join(cacheDir, 'meta.json');
 
@@ -104,7 +113,11 @@ class ClangdCompileDb {
         const envNow = require('../toolchain/ToolchainEnvironment').discover(env.root);
         const key = new (require('../../domain/service/Gd32ToolchainSelector').Gd32ToolchainSelector)().selectToolchainKey(bsp);
         const tc = envNow.toolchains.find(t => t.key === key);
-        cachedOk = !!(tc && slash(tc.bin || '').toLowerCase() === slash(meta.execBin || '').toLowerCase()
+        // 比较工作区原始编译器目录（meta.gcc）而非 execBin：RISC-V 经 ASCII 镜像（硬链接目录带随机后缀），
+        // 镜像路径每次重建都会变化，旧逻辑会导致 RISC-V 编译数据库缓存永不命中、每次启动都重跑 SCons 干跑。
+        const tcBin = slash(tc && tc.bin || '').toLowerCase();
+        const gccBin = meta.gcc ? slash(path.dirname(meta.gcc)).toLowerCase() : '';
+        cachedOk = !!(tc && tcBin && gccBin && tcBin === gccBin
           && JSON.stringify(this._stamps(bspPath)) === JSON.stringify(meta.stamps || {}));
       } catch (_) { cachedOk = false; }
     }
@@ -117,7 +130,9 @@ class ClangdCompileDb {
         if (ensureFile) changed = this._ensureExtraEntry(entries, bspPath, ensureFile);
         if (changed) this._writeDb(dbFile, entries);
         const queryDrivers = (meta.queryDrivers || []).join(',');
-        return { dir: slash(cacheDir), file: slash(dbFile), entries: entries.length, queryDrivers, generated: false };
+        const sources = Array.isArray(meta.sources) && meta.sources.length
+          ? meta.sources.map(slash) : entries.map(e => slash(e.file));
+        return { dir: slash(cacheDir), file: slash(dbFile), entries: entries.length, queryDrivers, sources, generated: false };
       }
     }
 
@@ -156,6 +171,14 @@ class ClangdCompileDb {
       throw new Error('SCons 干跑未输出任何 C/C++ 编译命令，无法生成编译数据库');
     }
     if (ensureFile) this._ensureExtraEntry(entries, bspPath, ensureFile);
+    // 全部被 SCons 实际编译的源文件（C/C++ 与汇编），供工程资源管理器展示
+    const sources = this._collectSources(run.stdout, bspPath);
+    const sourceKeys = new Set(sources.map(s => s.toLowerCase()));
+    for (const e of entries) {
+      const f = slash(e.file);
+      if (!sourceKeys.has(f.toLowerCase())) { sources.push(f); sourceKeys.add(f.toLowerCase()); }
+    }
+    sources.sort((a, b) => a.localeCompare(b));
 
     // xPack / Nuclei 的 RISC-V GCC 输出通用三元组（如 riscv-none-elf / riscv-nuclei-elf），
     // clangd 22 无法识别为合法目标而退回宿主机 x86，导致 -march=rv32imac 解析失败、AST 无效
@@ -175,11 +198,12 @@ class ClangdCompileDb {
       version: CACHE_VERSION, bsp: slash(bspPath), workspace: slash(env.root || ''),
       execBin: slash(prep.execPath), gcc: norm(prep.gcc),
       queryDrivers: drivers, stamps: this._stamps(bspPath), count: entries.length,
+      sources,
       clangTarget: riscvPatch.target || '', clangTargetPatched: !!riscvPatch.patched,
       generatedAt: new Date().toISOString()
     };
     fs.writeFileSync(metaFile, JSON.stringify(nextMeta, null, 2), 'utf8');
-    return { dir: slash(cacheDir), file: slash(dbFile), entries: entries.length, queryDrivers: drivers.join(','), generated: true };
+    return { dir: slash(cacheDir), file: slash(dbFile), entries: entries.length, queryDrivers: drivers.join(','), sources, generated: true };
   }
 
   _writeDb(dbFile, entries) {
@@ -312,6 +336,27 @@ class ClangdCompileDb {
         } else resolve({ ok: true, stdout });
       });
     });
+  }
+
+  /**
+   * 从 SCons 干跑输出中收集所有被实际编译的源文件（.c/.cc/.cpp/.cxx 与 .s/.S/.asm），去重排序。
+   * 仅用于展示（资源管理器“SCons 编译源文件”分组），与 clangd 编译数据库条目分开维护。
+   */
+  _collectSources(stdout, bspPath) {
+    const map = new Map();
+    for (const raw of stripAnsi(stdout).split(/\r?\n/)) {
+      const line = raw.trim();
+      if (!line || !/\s-c\s/.test(line)) continue;
+      const head = line.split(/\s+/)[0];
+      if (!/(?:gcc|g\+\+|clang|cc|as)(?:\.exe)?$/i.test(head)) continue;
+      for (const token of splitCommand(line)) {
+        if (!token || token.startsWith('-')) continue;
+        if (!/\.(?:c|cc|cpp|cxx|s|asm)$/i.test(token)) continue;
+        const abs = /^([A-Za-z]:[\\/]|\/)/.test(token) ? norm(token) : norm(path.join(bspPath, token));
+        map.set(abs.toLowerCase(), abs);
+      }
+    }
+    return Array.from(map.values());
   }
 
   _parse(stdout, bspPath, prep) {

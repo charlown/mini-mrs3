@@ -81,6 +81,7 @@ class IpcAdapter {
     h('rtt:cancel', () => rtt.cancel());
     h('rtt:task', () => rtt.task());
     h('rtt:openBsp', opts => rtt.openBsp(opts || {}));
+    h('rtt:compiledSources', opts => rtt.compiledSources(opts || {}));
     h('rtt:debugStart', opts => rtt.debugStart(opts || {}));
     h('rtt:debugAction', arg => rtt.debugAction((arg || {}).action, (arg || {}).arg));
     h('rtt:debugStop', () => rtt.debugStop());
