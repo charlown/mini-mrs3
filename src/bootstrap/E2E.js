@@ -696,6 +696,27 @@ async function run(container) {
     result.errors.push('downloadVerify: ' + String(err && err.message || err));
   }
 
+  // 主进程侧自检：RISC-V 交叉工具链的 clangd 目标/系统头补齐（xPack/Nuclei 通用三元组导致 invalid AST）
+  try {
+    const { ClangdCompileDb } = require('../infrastructure/lsp/ClangdCompileDb');
+    const cdb = new ClangdCompileDb({ userDir: os.tmpdir() });
+    cdb._compilerSystemIncludes = () => ['C:/fake-riscv/include'];
+    const vw = {};
+    const rvEntries = [{ directory: 'E:/x', file: 'E:/x/a.c', arguments: ['E:/x/riscv-none-elf-gcc.exe', '-c', '-march=rv32imac', 'E:/x/a.c'] }];
+    const rv = cdb._patchRiscvForClangd(rvEntries, { gcc: 'E:/x/riscv-none-elf-gcc.exe' });
+    vw.riscvPatched = rv.patched === true && rv.target === 'riscv32-unknown-elf'
+      && rvEntries[0].arguments[1] === '--target=riscv32-unknown-elf'
+      && rvEntries[0].arguments.includes('-isystem') && rvEntries[0].arguments.includes('C:/fake-riscv/include');
+    const rv64Entries = [{ directory: 'E:/x', file: 'E:/x/a.c', arguments: ['E:/x/riscv-none-elf-gcc.exe', '-c', '-march=rv64gc', 'E:/x/a.c'] }];
+    vw.riscv64Target = cdb._patchRiscvForClangd(rv64Entries, { gcc: 'E:/x/riscv-none-elf-gcc.exe' }).target === 'riscv64-unknown-elf';
+    const armEntries = [{ directory: 'E:/x', file: 'E:/x/a.c', arguments: ['E:/x/arm-none-eabi-gcc.exe', '-c', '-mcpu=cortex-m3', 'E:/x/a.c'] }];
+    vw.armNotPatched = cdb._patchRiscvForClangd(armEntries, { gcc: 'E:/x/arm-none-eabi-gcc.exe' }).patched === false && armEntries[0].arguments.length === 4;
+    result.steps.clangdRiscvTarget = JSON.stringify(vw);
+    if (Object.values(vw).some(v => !v)) result.errors.push('clangdRiscvTarget: failed');
+  } catch (err) {
+    result.errors.push('clangdRiscvTarget: ' + String(err && err.message || err));
+  }
+
   // 清理临时工作区并还原配置快照
   try { fs.rmSync(wsTmpRoot, { recursive: true, force: true }); } catch (_) {}
   try {

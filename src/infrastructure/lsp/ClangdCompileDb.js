@@ -5,16 +5,18 @@
  * 通过 SCons 干跑（`-n --verbose`）取得 RT-Thread BSP 每个 C/C++ 源文件的真实编译命令，
  * 解析为 LSP 编译数据库并缓存到 <userDir>/lsp/compile-db/<hash>/。
  * 编译器使用工作区 toolchain/ 内匹配工具链（经 SconsBuildGateway.prepare 解析与镜像），
- * 同时把编译器绝对路径写入 --query-driver，让 clangd 从交叉 GCC 提取系统头目录。
+ * 同时把编译器绝对路径写入 --query-driver，让 clangd 从交叉 GCC 提取系统头目录；
+ * 对输出通用三元组（riscv-none-elf / riscv-nuclei-elf，clangd 无法识别为 RISC-V 目标）的
+ * 工具链则改为显式注入 --target 与 GCC 系统头路径，避免 clangd 退回宿主机目标导致 AST 无效。
  */
 'use strict';
 
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { spawn } = require('child_process');
+const { spawn, spawnSync } = require('child_process');
 
-const CACHE_VERSION = 1;
+const CACHE_VERSION = 2;
 const MAX_STDOUT = 8 * 1024 * 1024;
 const DRY_RUN_TIMEOUT_MS = 90000;
 
@@ -155,9 +157,17 @@ class ClangdCompileDb {
     }
     if (ensureFile) this._ensureExtraEntry(entries, bspPath, ensureFile);
 
+    // xPack / Nuclei 的 RISC-V GCC 输出通用三元组（如 riscv-none-elf / riscv-nuclei-elf），
+    // clangd 22 无法识别为合法目标而退回宿主机 x86，导致 -march=rv32imac 解析失败、AST 无效
+    // （转到定义报 invalid AST）。这类工具链直接注入显式 --target 与 GCC 系统头路径。
+    const riscvPatch = this._patchRiscvForClangd(entries, prep);
+
     const gpp = path.join(prep.execPath, path.basename(prep.gcc).replace(/gcc(\.exe)?$/i, 'g++$1'));
-    const drivers = [norm(prep.gcc)];
-    if (exists(gpp)) drivers.push(norm(gpp));
+    let drivers = [];
+    if (!riscvPatch.patched) {
+      drivers = [norm(prep.gcc)];
+      if (exists(gpp)) drivers.push(norm(gpp));
+    }
 
     fs.mkdirSync(cacheDir, { recursive: true });
     this._writeDb(dbFile, entries);
@@ -165,6 +175,7 @@ class ClangdCompileDb {
       version: CACHE_VERSION, bsp: slash(bspPath), workspace: slash(env.root || ''),
       execBin: slash(prep.execPath), gcc: norm(prep.gcc),
       queryDrivers: drivers, stamps: this._stamps(bspPath), count: entries.length,
+      clangTarget: riscvPatch.target || '', clangTargetPatched: !!riscvPatch.patched,
       generatedAt: new Date().toISOString()
     };
     fs.writeFileSync(metaFile, JSON.stringify(nextMeta, null, 2), 'utf8');
@@ -175,6 +186,81 @@ class ClangdCompileDb {
     const tmp = `${dbFile}.tmp-${process.pid}`;
     fs.writeFileSync(tmp, JSON.stringify(entries, null, 1), 'utf8');
     fs.renameSync(tmp, dbFile);
+  }
+
+  /** 从 GCC 的 -E -v 输出中提取系统头目录（newlib / gcc 内建头） */
+  _compilerSystemIncludes(compilerExe, isCpp, cache) {
+    const key = `${slash(compilerExe).toLowerCase()}|${isCpp ? 'c++' : 'c'}`;
+    if (cache.has(key)) return cache.get(key);
+    let dirs = [];
+    try {
+      const res = spawnSync(compilerExe, ['-E', '-v', '-x', isCpp ? 'c++' : 'c', '-'], {
+        input: '\n', encoding: 'utf8', windowsHide: true, timeout: 15000
+      });
+      const text = stripAnsi(`${(res && res.stderr) || ''}\n${(res && res.stdout) || ''}`);
+      const m = /#include <\.\.\.> search starts here:\s*([\s\S]*?)\s*End of search list\./.exec(text);
+      if (m) dirs = m[1].split(/\r?\n/).map(s => s.trim()).filter(Boolean).map(norm);
+    } catch (_) { dirs = []; }
+    cache.set(key, dirs);
+    return dirs;
+  }
+
+  /** 由 -march / -mabi 推导 clang 可识别的 RISC-V 目标三元组 */
+  _clangTargetFor(args) {
+    let bits = 0;
+    for (const a of args) {
+      const s = String(a || '');
+      if (/^-march=rv64/i.test(s)) bits = 64;
+      else if (/^-march=rv32/i.test(s)) bits = 32;
+      else if (/^-mabi=lp64/i.test(s) && !bits) bits = 64;
+      else if (/^-mabi=ilp32/i.test(s) && !bits) bits = 32;
+    }
+    return `riscv${bits || 32}-unknown-elf`;
+  }
+
+  /**
+   * 对 GCC dumpmachine 为通用 riscv（缺位宽）的工具链补齐 clangd 目标与系统头。
+   * 同时清空 query-driver：显式 --target 会让 clangd 反向执行 GCC 提取系统头失败（GCC 不认 -target）。
+   */
+  _patchRiscvForClangd(entries, prep) {
+    let machine = '';
+    try {
+      const res = spawnSync(norm(prep.gcc), ['-dumpmachine'], { encoding: 'utf8', windowsHide: true, timeout: 8000 });
+      machine = String((res && res.stdout) || '').trim();
+    } catch (_) { machine = ''; }
+    const isRiscv = /^riscv/i.test(machine)
+      || entries.some(e => /^riscv/i.test(path.basename(String((e.arguments || [])[0] || ''))));
+    if (!isRiscv) return { patched: false, target: '', machine };
+    // 已是 riscv32 / riscv64 开头的三元组 clangd 可自行识别，无需改写
+    if (/^riscv(32|64)-/i.test(machine)) return { patched: false, target: '', machine };
+
+    const includeCache = new Map();
+    let target = '';
+    let patched = false;
+    for (const entry of entries) {
+      const args = entry.arguments || [];
+      const nextTarget = this._clangTargetFor(args);
+      let changed = false;
+      if (!args.some(a => /^(?:--?target)(?:=|$)/i.test(String(a)))) {
+        args.splice(1, 0, `--target=${nextTarget}`);
+        changed = true;
+      }
+      const isCpp = /\.(?:cc|cpp|cxx)$/i.test(String(entry.file || ''));
+      const compiler = String(args[0] || norm(prep.gcc));
+      let incCompiler = compiler;
+      if (isCpp) {
+        const gpp = compiler.replace(/gcc(\.exe)?$/i, 'g++$1');
+        if (exists(gpp)) incCompiler = gpp;
+      }
+      for (const dir of this._compilerSystemIncludes(incCompiler, isCpp, includeCache)) {
+        const has = args.some((a, i) => a === '-isystem' && args[i + 1] && slash(args[i + 1]).toLowerCase() === slash(dir).toLowerCase());
+        if (has) continue;
+        args.push('-isystem', dir);
+        changed = true;
+      }
+      if (changed) { patched = true; target = nextTarget; }
+    }
+    return { patched, target, machine };
   }
 
   /** 若打开的文件不在编译数据库中（新建/未加入 SConscript），复制一条同语言命令作为兜底 */
