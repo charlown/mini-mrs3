@@ -173,16 +173,16 @@ class ExplorerViewModel extends ViewModel {
     const out = [];
     const walk = async (dir, depth, label, chain) => {
       const norm = slashPath(dir);
+      const children = await this.getChildren(norm);
+      // 单子目录且无文件的路径链压缩显示（如 bsp/gd32/risc-v、libcpu/risc-v/common），
+      // 以合并后的标签替代当前目录行，避免多出一行同缩进的父目录
+      if (depth > 0 && chain < 6 && children.length === 1 && children[0].type === 'dir') {
+        const p = slashPath(children[0].path);
+        return walk(p, depth, (label || U.basename(norm)) + '/' + children[0].name, chain + 1);
+      }
       const isOpen = depth === 0 || this.expanded.has(norm);
       out.push({ path: norm, name: label || U.basename(norm), depth, type: 'dir', isOpen, compiled: false });
       if (!isOpen) return;
-      const children = await this.getChildren(norm);
-      // 单子目录且无文件的路径链压缩显示（如 bsp/gd32/risc-v、libcpu/risc-v/common）
-      if (depth > 0 && chain < 6 && children.length === 1 && children[0].type === 'dir') {
-        const p = slashPath(children[0].path);
-        await walk(p, depth, (label || U.basename(norm)) + '/' + children[0].name, chain + 1);
-        return;
-      }
       for (const child of children) {
         const p = slashPath(child.path);
         if (child.type === 'dir') await walk(p, depth + 1, null, 0);

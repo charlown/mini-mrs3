@@ -167,7 +167,7 @@ async function run(container) {
   {
     try {
       const ec = JSON.parse(result.steps.explorerCompiledSources || '{}');
-      const hasTop = ['bsp', 'components', 'libcpu', 'src'].every(d => (ec.topDirs || []).includes(d));
+      const hasTop = ['bsp', 'components', 'libcpu', 'src'].every(d => (ec.topDirs || []).some(n => n === d || n.startsWith(d + '/')));
       if (!ec.rootExists || ec.hasVirtualRoot || !ec.count || !ec.headerCount || !hasTop
         || !ec.visibleBlue || ec.blueDomRows !== ec.visibleBlue
         || !ec.blueColor || ec.blueColor === ec.plainColor || ec.blueColor !== 'rgb(13, 132, 216)'
