@@ -44,7 +44,8 @@ class Gd32RttApplicationService {
   }
 
   /**
-   * 收集指定 BSP 经 SCons 构建实际编译的源文件（含 C/C++ 与汇编），供工程资源管理器展示。
+   * 收集指定 BSP 经 SCons 构建实际编译的源文件（含 C/C++ 与汇编）及被 include 的头文件，
+   * 供工程资源管理器按“是否参与编译”着色。
    * 基于与 clangd 共享的 SCons 干跑编译数据库缓存（编译脚本/工具链变化时自动重建）。
    */
   async compiledSources(opts = {}) {
@@ -64,7 +65,8 @@ class Gd32RttApplicationService {
       return {
         ok: true, bspId: bsp.id, bspName: bsp.name, bspPath: bsp.path,
         workspaceRoot: env.root || '', generated: !!db.generated,
-        sources: Array.isArray(db.sources) ? db.sources : []
+        sources: Array.isArray(db.sources) ? db.sources : [],
+        headers: Array.isArray(db.headers) ? db.headers : []
       };
     } catch (err) {
       return { ok: false, reason: 'error', error: err.message || String(err), sources: [] };

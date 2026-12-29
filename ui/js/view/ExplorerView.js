@@ -30,25 +30,26 @@ class ExplorerView {
     const selected = this.vm.selected();
     for (const node of this.vm.visibleNodes()) {
       const row = document.createElement('div');
-      row.className = 'tree-row' + (selected === node.path ? ' selected' : '') + (node.virtualRoot ? ' tree-virtual-root' : '');
+      row.className = 'tree-row'
+        + (selected === node.path ? ' selected' : '')
+        + (node.depth === 0 ? ' tree-project-root' : '')
+        + (node.compiled ? ' compiled-src' : '');
       row.style.paddingLeft = (8 + node.depth * 14) + 'px';
       row.dataset.path = node.path;
       const arrow = node.type === 'dir'
         ? U.icon(node.isOpen ? 'chevronDown' : 'chevronRight', 14)
         : '<span class="tree-arrow-space"></span>';
       const icon = node.type === 'dir'
-        ? (node.virtualRoot
-          ? U.icon('build', 15, 'compiled-root-icon')
-          : U.icon(node.isOpen ? 'folderOpen' : 'folder', 15, 'folder-icon'))
+        ? U.icon(node.isOpen ? 'folderOpen' : 'folder', 15, 'folder-icon')
         : U.fileBadge(node.name);
-      if (node.scope === 'compiled' && node.type === 'file') row.title = node.path;
-      row.innerHTML = `<span class="tree-arrow">${arrow}</span><span class="tree-icon">${icon}</span><span class="tree-name">${U.esc(node.name)}</span>`;
+      row.title = node.path;
+      row.innerHTML = `<span class="tree-arrow">${arrow}</span><span class="tree-icon">${icon}</span><span class="tree-name${node.compiled ? ' compiled-file' : ''}">${U.esc(node.name)}</span>`;
       row.addEventListener('click', e => {
         e.stopPropagation();
         this.vm.selected.set(node.path);
         this.container.querySelectorAll('.tree-row.selected').forEach(x => x.classList.remove('selected'));
         row.classList.add('selected');
-        if (node.type === 'dir') this.vm.toggle(node.path, node.scope);
+        if (node.type === 'dir') this.vm.toggle(node.path);
         else this.app.openFile(node.path);
       });
       row.addEventListener('contextmenu', e => {
@@ -56,7 +57,7 @@ class ExplorerView {
         this.vm.selected.set(node.path);
         this.container.querySelectorAll('.tree-row.selected').forEach(x => x.classList.remove('selected'));
         row.classList.add('selected');
-        this.app.overlay.showContextMenu(e.clientX, e.clientY, this.vm.contextMenuItems(node.path, node.type, { scope: node.scope, virtualRoot: !!node.virtualRoot }));
+        this.app.overlay.showContextMenu(e.clientX, e.clientY, this.vm.contextMenuItems(node.path, node.type));
       });
       frag.appendChild(row);
     }

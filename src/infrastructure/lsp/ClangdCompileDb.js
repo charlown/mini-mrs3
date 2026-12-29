@@ -16,7 +16,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { spawn, spawnSync } = require('child_process');
 
-const CACHE_VERSION = 3;
+const CACHE_VERSION = 4;
 const MAX_STDOUT = 8 * 1024 * 1024;
 const DRY_RUN_TIMEOUT_MS = 90000;
 
@@ -76,7 +76,7 @@ class ClangdCompileDb {
 
   _stamps(bspPath) {
     const out = {};
-    for (const rel of ['SConstruct', 'rtconfig.py', 'rtconfig.h', 'SConscript', 'applications/SConscript', 'board/SConscript']) {
+    for (const rel of ['SConstruct', 'rtconfig.py', 'rtconfig.h', 'SConscript', 'applications/SConscript', 'board/SConscript', 'ble/SConscript']) {
       const f = path.join(bspPath, rel);
       try { out[rel] = fs.statSync(f).mtimeMs; } catch (_) { out[rel] = 0; }
     }
@@ -132,7 +132,8 @@ class ClangdCompileDb {
         const queryDrivers = (meta.queryDrivers || []).join(',');
         const sources = Array.isArray(meta.sources) && meta.sources.length
           ? meta.sources.map(slash) : entries.map(e => slash(e.file));
-        return { dir: slash(cacheDir), file: slash(dbFile), entries: entries.length, queryDrivers, sources, generated: false };
+        const headers = Array.isArray(meta.headers) ? meta.headers.map(slash) : [];
+        return { dir: slash(cacheDir), file: slash(dbFile), entries: entries.length, queryDrivers, sources, headers, generated: false };
       }
     }
 
@@ -179,6 +180,7 @@ class ClangdCompileDb {
       if (!sourceKeys.has(f.toLowerCase())) { sources.push(f); sourceKeys.add(f.toLowerCase()); }
     }
     sources.sort((a, b) => a.localeCompare(b));
+    const headers = this._collectHeaders(sources, entries);
 
     // xPack / Nuclei 的 RISC-V GCC 输出通用三元组（如 riscv-none-elf / riscv-nuclei-elf），
     // clangd 22 无法识别为合法目标而退回宿主机 x86，导致 -march=rv32imac 解析失败、AST 无效
@@ -198,12 +200,12 @@ class ClangdCompileDb {
       version: CACHE_VERSION, bsp: slash(bspPath), workspace: slash(env.root || ''),
       execBin: slash(prep.execPath), gcc: norm(prep.gcc),
       queryDrivers: drivers, stamps: this._stamps(bspPath), count: entries.length,
-      sources,
+      sources, headers,
       clangTarget: riscvPatch.target || '', clangTargetPatched: !!riscvPatch.patched,
       generatedAt: new Date().toISOString()
     };
     fs.writeFileSync(metaFile, JSON.stringify(nextMeta, null, 2), 'utf8');
-    return { dir: slash(cacheDir), file: slash(dbFile), entries: entries.length, queryDrivers: drivers.join(','), sources, generated: true };
+    return { dir: slash(cacheDir), file: slash(dbFile), entries: entries.length, queryDrivers: drivers.join(','), sources, headers, generated: true };
   }
 
   _writeDb(dbFile, entries) {
@@ -340,7 +342,7 @@ class ClangdCompileDb {
 
   /**
    * 从 SCons 干跑输出中收集所有被实际编译的源文件（.c/.cc/.cpp/.cxx 与 .s/.S/.asm），去重排序。
-   * 仅用于展示（资源管理器“SCons 编译源文件”分组），与 clangd 编译数据库条目分开维护。
+   * 与 clangd 编译数据库条目分开维护，供资源管理器标记参与编译的文件。
    */
   _collectSources(stdout, bspPath) {
     const map = new Map();
@@ -357,6 +359,77 @@ class ClangdCompileDb {
       }
     }
     return Array.from(map.values());
+  }
+
+  /**
+   * 由参与编译的源文件及其 #include 闭包推导实际被编译的头文件。
+   * 头文件不直接出现在 SCons 命令行中，但会经 -I 路径被编译器读取，
+   * 用于工程资源管理器将代码/头/汇编文件按“是否参与编译”着色。
+   */
+  _collectHeaders(sources, entries) {
+    const includeDirs = [];
+    const seenDirs = new Set();
+    const addDir = d => {
+      if (!d) return;
+      const abs = /^([A-Za-z]:[\\/]|\/)/.test(d) ? norm(d) : norm(path.resolve(d));
+      const k = abs.toLowerCase();
+      if (!seenDirs.has(k)) { seenDirs.add(k); includeDirs.push(abs); }
+    };
+    for (const e of entries || []) {
+      const args = Array.isArray(e.arguments) ? e.arguments : splitCommand(slash(e.command || ''));
+      const dir = slash(e.directory || '');
+      for (let i = 0; i < args.length; i++) {
+        const a = args[i];
+        let d = '';
+        const im = /^-(I|isystem|iquote)(.+)$/.exec(a);
+        if (im) d = im[2];
+        else if ((a === '-I' || a === '-isystem' || a === '-iquote') && i + 1 < args.length) d = args[++i];
+        if (d) addDir(/^([A-Za-z]:[\\/]|\/)/.test(d) ? d : (dir ? path.join(dir, d) : d));
+      }
+    }
+    const resolve = (name, localDirs, cache) => {
+      const key = name.toLowerCase();
+      if (cache.has(key)) return cache.get(key);
+      let found = '';
+      const candidates = [];
+      if (/^([A-Za-z]:[\\/]|\/)/.test(name)) candidates.push(name);
+      else {
+        for (const d of localDirs) candidates.push(path.join(d, name));
+        for (const d of includeDirs) candidates.push(path.join(d, name));
+      }
+      for (const c of candidates) {
+        const abs = norm(c);
+        if (exists(abs)) { found = abs; break; }
+      }
+      cache.set(key, found);
+      return found;
+    };
+    const cache = new Map();
+    const headers = new Map();
+    const queue = [];
+    for (const s of sources || []) {
+      if (!/\.(?:c|cc|cpp|cxx|s|asm)$/i.test(s)) continue;
+      queue.push({ file: s, dirs: [slash(path.dirname(s))] });
+    }
+    const MAX_HEADERS = 4000;
+    while (queue.length && headers.size < MAX_HEADERS) {
+      const item = queue.shift();
+      let text = '';
+      try { text = fs.readFileSync(item.file, 'utf8'); } catch (_) { continue; }
+      const re = /^\s*#\s*include\s*["<]([^">]+)[">]/gm;
+      let m;
+      while ((m = re.exec(text)) && headers.size < MAX_HEADERS) {
+        const inc = m[1];
+        if (!/\.(?:h|hpp|hh|hxx|inc)$/i.test(inc)) continue;
+        const abs = resolve(inc, item.dirs, cache);
+        if (!abs) continue;
+        const k = abs.toLowerCase();
+        if (headers.has(k)) continue;
+        headers.set(k, abs);
+        queue.push({ file: abs, dirs: [slash(path.dirname(abs))] });
+      }
+    }
+    return Array.from(headers.values()).sort((a, b) => a.localeCompare(b));
   }
 
   _parse(stdout, bspPath, prep) {

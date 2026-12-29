@@ -221,8 +221,8 @@ input, select { outline: none; }
 .tree-name { overflow: hidden; text-overflow: ellipsis; }
 .file-badge { font-size: 9px; font-weight: 700; letter-spacing: -.2px; font-family: Consolas, monospace; display: inline-block; min-width: 15px; text-align: center; }
 .tree-row .file-badge { font-size: 9px; }
-.tree-row.tree-virtual-root { font-weight: 600; color: var(--fg-strong); }
-.tree-row.tree-virtual-root .compiled-root-icon { color: var(--ide-accent); }
+.tree-row.compiled-src .tree-name.compiled-file { color: var(--ide-blue); }
+.tree-row.selected.compiled-src .tree-name.compiled-file { color: #64b5f6; }
 
 .empty-hint { padding: 32px 18px; text-align: center; color: var(--fg-muted); }
 .empty-title { font-size: 13px; color: var(--fg); margin-bottom: 14px; }

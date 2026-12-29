@@ -140,50 +140,39 @@ async function run(container) {
     let state = null;
     for (let i=0; i<200; i++) {
       state = MVVM.explorer.compiled();
-      if (state && document.querySelector('.tree-row.tree-virtual-root')) break;
+      if (state && document.querySelector('.tree-row.tree-project-root')) break;
       await sleep(500);
     }
     await sleep(300);
-    const rootRow = document.querySelector('.tree-row.tree-virtual-root');
-    // 展开全部编译目录后统计可见文件节点与 DOM 行，验证树形渲染与分组完整
-    const dirs = [];
-    const collectDirs = list => (list || []).forEach(n => { if (n.type === 'dir') { dirs.push(n.path); collectDirs(n.children); } });
-    collectDirs(MVVM.explorer._compiledTree);
-    for (const d of dirs) MVVM.explorer.compiledExpanded.add(d);
-    await MVVM.explorer.rebuildTree();
-    await sleep(150);
     const nodes = MVVM.explorer.visibleNodes();
     const domRows = document.querySelectorAll('.tree-row').length;
-    const compiledFiles = (MVVM.explorer._compiledFiles || []);
-    const ws = String(MVVM.app.workspace() || '').replace(/\\\\/g, '/').toLowerCase();
-    const external = compiledFiles.filter(f => !String(f).toLowerCase().startsWith(ws + '/'));
-    const example = MVVM.explorer.buildCompiledTree(['E:/w/rtt/src/thread.c','E:/w/rtt/src/klibc/kstring.c','E:/w/rtt/libcpu/risc-v/common/cpuport.c','E:/w/X/MSDK/plf/src/dsp.c','E:/w/X/MSDK/plf/src/time/systime.c']);
-    const rttNode = example.find(n => n.name === 'rtt');
-    const srcNode = rttNode ? (rttNode.children || []).find(c => c.name === 'src') : null;
-    const srcKids = srcNode ? (srcNode.children || []).map(c => c.name) : [];
-    const treeOk = example.length === 2 && !!rttNode
-      && (rttNode.children || []).some(c => c.name === 'libcpu/risc-v/common')
-      && srcKids.includes('klibc') && srcKids.includes('thread.c')
-      && (example[1].name || '').startsWith('X/MSDK/');
+    const topDirs = nodes.filter(n => n.type === 'dir' && n.depth === 1).map(n => n.name);
+    const blueRows = [...document.querySelectorAll('.tree-row.compiled-src .tree-name.compiled-file')];
+    const plainRows = [...document.querySelectorAll('.tree-row:not(.compiled-src) .tree-name')];
+    const blueColor = blueRows.length ? getComputedStyle(blueRows[0]).color : '';
+    const plainColor = plainRows.length ? getComputedStyle(plainRows[0]).color : '';
+    const blueExts = [...new Set(blueRows.map(e => String(e.textContent).split('.').pop().toLowerCase()))].sort();
     return JSON.stringify({
       count: state && state.count,
-      rowExists: !!rootRow,
-      rowName: rootRow ? ((rootRow.querySelector('.tree-name') || {}).textContent || '') : '',
-      visibleCompiled: nodes.filter(n => n.scope === 'compiled' && n.type === 'file').length,
-      domRows,
-      nodeCount: nodes.length,
-      externalCount: external.length,
-      hasExternalSource: external.some(f => {
-        const s = String(f).toLowerCase();
-        return s.includes('/rtt/src/') || s.includes('/rtt/components/') || s.includes('/rtt/libcpu/');
-      }),
-      treeOk
+      headerCount: state && state.headerCount,
+      rootExists: !!document.querySelector('.tree-row.tree-project-root'),
+      hasVirtualRoot: !!document.querySelector('.tree-row.tree-virtual-root'),
+      topDirs,
+      visibleBlue: nodes.filter(n => n.type === 'file' && n.compiled).length,
+      blueDomRows: document.querySelectorAll('.tree-row.compiled-src').length,
+      blueColor, plainColor, blueExts,
+      domRows, nodeCount: nodes.length
     });
   })()`);
   {
     try {
       const ec = JSON.parse(result.steps.explorerCompiledSources || '{}');
-      if (!ec.rowExists || !ec.count || ec.visibleCompiled !== ec.count || !ec.externalCount || !ec.treeOk || !ec.hasExternalSource || ec.domRows !== ec.nodeCount) {
+      const hasTop = ['bsp', 'components', 'libcpu', 'src'].every(d => (ec.topDirs || []).includes(d));
+      if (!ec.rootExists || ec.hasVirtualRoot || !ec.count || !ec.headerCount || !hasTop
+        || !ec.visibleBlue || ec.blueDomRows !== ec.visibleBlue
+        || !ec.blueColor || ec.blueColor === ec.plainColor || ec.blueColor !== 'rgb(13, 132, 216)'
+        || !ec.blueExts.includes('c') || !ec.blueExts.includes('h')
+        || ec.domRows !== ec.nodeCount) {
         result.errors.push('explorerCompiledSources: ' + JSON.stringify(ec));
       }
     } catch (err) {
