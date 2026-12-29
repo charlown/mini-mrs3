@@ -83,7 +83,22 @@ class ExplorerViewModel extends ViewModel {
     const bspPath = slashPath(res.bspPath || root);
     const ws = slashPath(res.workspaceRoot || '');
     const under = (p, base) => p === base || p.indexOf(base + '/') === 0;
-    const projectRoot = ws && under(bspPath, ws) ? ws : bspPath;
+    // 从当前 BSP 向上查找 RT-Thread 根目录（同时含 bsp、src 与 components/libcpu），
+    // 避免把 workspaceRoot（可能是更上层的工具链/SDK 集合目录）当作工程根。
+    let rttRoot = '';
+    let cur = bspPath;
+    for (let i = 0; i < 12 && cur; i++) {
+      const items = await this.getChildren(cur);
+      const names = new Set(items.map(item => item.name));
+      if (names.has('bsp') && names.has('src') && (names.has('components') || names.has('libcpu'))) {
+        rttRoot = cur;
+        break;
+      }
+      const parent = slashPath(U.dirname(cur));
+      if (!parent || parent === cur) break;
+      cur = parent;
+    }
+    const projectRoot = rttRoot || (ws && under(bspPath, ws) ? ws : bspPath);
     this._compiledFiles = Array.from(new Set(res.sources.map(slashPath).filter(Boolean)));
     this._compiledHeaders = Array.from(new Set((res.headers || []).map(slashPath).filter(Boolean)));
     this._compiledSet = new Set([...this._compiledFiles, ...this._compiledHeaders].map(p => p.toLowerCase()));
