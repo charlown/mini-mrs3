@@ -359,6 +359,14 @@ kbd {
   background: var(--input-bg); border: 1px solid var(--border); border-radius: 2px; user-select: text;
 }
 .search-summary { margin-top: 6px; font-size: 11px; color: var(--fg-muted); }
+.search-scope { display: flex; align-items: center; gap: 5px; margin: 2px 0 5px; font-size: 11px; color: var(--fg-muted); }
+.scope-label { flex-shrink: 0; }
+.search-scope select {
+  height: 21px; max-width: 112px; padding: 0 4px; font-size: 11px; color: var(--fg);
+  background: var(--input-bg); border: 1px solid var(--border); border-radius: 2px;
+}
+.search-scope select:focus { border-color: var(--accent); outline: none; }
+.scope-root { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-muted); }
 .search-results { flex: 1; overflow: auto; }
 .search-group-head {
   display: flex; align-items: center; gap: 5px; padding: 4px 8px; cursor: pointer;

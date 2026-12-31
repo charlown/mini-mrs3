@@ -143,17 +143,25 @@ class EditorPort {
     if (tab.view) tab.view.dispatch({ changes: { from: 0, to: tab.view.state.doc.length, insert: content } });
   }
 
-  revealLine(view, line, col, focus = true) {
+  revealLine(view, line, col, focus = true, length = 0) {
     if (!view) return;
     const doc = view.state.doc;
     const l = Math.max(1, Math.min(line || 1, doc.lines));
     const lineObj = doc.line(l);
     const pos = Math.min(lineObj.to, lineObj.from + Math.max(0, (col || 1) - 1));
+    const end = length > 0 ? Math.min(lineObj.to, pos + length) : pos;
     view.dispatch({
-      selection: { anchor: pos },
+      selection: length > 0 ? { anchor: pos, head: end } : { anchor: pos },
       effects: window.CM6.EditorView.scrollIntoView(pos, { y: 'center' })
     });
     if (focus !== false) view.focus();
+  }
+
+  getSelectedText(tab) {
+    if (!tab || !tab.view) return '';
+    const sel = tab.view.state.selection.main;
+    if (sel.empty) return '';
+    return tab.view.state.sliceDoc(sel.from, sel.to) || '';
   }
 
   /** 高亮调试暂停所在的执行行；line 为空时清除 */
@@ -229,6 +237,8 @@ class EditorPort {
       el.addEventListener('contextmenu', e => {
         e.preventDefault(); e.stopPropagation();
         this.app.overlay.showContextMenu(e.clientX, e.clientY, [
+          { label: '在项目中查找', icon: 'search', action: () => this.app.services.search.searchFromEditor() },
+          { type: 'separator' },
           { label: '关闭', action: () => vm.closeTab(tab.path) },
           { label: '关闭其他', action: () => vm.closeOthers(tab.path) },
           { label: '关闭全部', action: () => vm.closeAll() },

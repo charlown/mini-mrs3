@@ -32,7 +32,7 @@ function createMenuTemplate() {
       sep,
       act('查找', 'find', 'CmdOrCtrl+F'),
       act('替换', 'replace', 'CmdOrCtrl+H'),
-      act('在工程中搜索', 'globalSearch', 'CmdOrCtrl+Shift+F'),
+      act('在项目中查找', 'globalSearch', 'CmdOrCtrl+Shift+F'),
       act('切换行注释', 'toggleComment', 'CmdOrCtrl+/'),
       act('缩进一行', 'indentMore', 'CmdOrCtrl+]'),
       act('减少缩进', 'indentLess', 'CmdOrCtrl+[')

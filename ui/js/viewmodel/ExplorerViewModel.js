@@ -45,6 +45,11 @@ class ExplorerViewModel extends ViewModel {
     return this._compiledSet.has(slashPath(p).toLowerCase());
   }
 
+  /** SCons 编译源文件与头文件闭包（供本项目查找覆盖 BSP / 工程外的 SDK 文件） */
+  compiledPaths() {
+    return this._compiledFiles.concat(this._compiledHeaders);
+  }
+
   async setWorkspace(root) {
     this.root.set(root);
     this.projectRoot.set(null);

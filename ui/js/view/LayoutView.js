@@ -234,7 +234,7 @@ class LayoutView {
       if (e.key === 'F1') { e.preventDefault(); return ov.openPalette('>'); }
       if (e.altKey && e.shiftKey && k === 't') { e.preventDefault(); return this.app.runCommand('toggleTheme'); }
       if (ctrl(e) && e.shiftKey && k === 'p') { e.preventDefault(); return ov.openPalette('>'); }
-      if (ctrl(e) && e.shiftKey && k === 'f') { e.preventDefault(); return this.app.showView('search'); }
+      if (ctrl(e) && e.shiftKey && k === 'f') { e.preventDefault(); return this.app.services.search.searchFromEditor(); }
       if (ctrl(e) && e.shiftKey && k === 'e') { e.preventDefault(); return this.app.showView('explorer'); }
       if (ctrl(e) && !e.shiftKey && k === 'p') { e.preventDefault(); return ov.openPalette(''); }
       if (ctrl(e) && !e.shiftKey && k === 'k') { e.preventDefault(); this._chordK = Date.now(); return; }

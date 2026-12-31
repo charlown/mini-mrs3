@@ -39,7 +39,7 @@ class EditorViewModel extends ViewModel {
     const existing = this.findTab(filePath);
     if (existing) {
       this.setActive(filePath);
-      if (opts.line) this.port.revealLine(existing.view, opts.line, opts.col, opts.focus);
+      if (opts.line) this.port.revealLine(existing.view, opts.line, opts.col, opts.focus, opts.length);
       return existing;
     }
     let content = opts.content;
@@ -64,9 +64,15 @@ class EditorViewModel extends ViewModel {
       lspExtensions: t => this._lspExtensions(t)
     });
     this.setActive(filePath);
-    if (opts.line) this.port.revealLine(tab.view, opts.line, opts.col, opts.focus);
+    if (opts.line) this.port.revealLine(tab.view, opts.line, opts.col, opts.focus, opts.length);
     this._lspNotify('documentOpened', tab);
     return tab;
+  }
+
+  /** 当前编辑器选中的文本（用于「在项目中查找所选内容」） */
+  selectedText() {
+    const tab = this.activeTab();
+    return tab ? this.port.getSelectedText(tab) : '';
   }
 
   _onDocChanged(tab, content) {

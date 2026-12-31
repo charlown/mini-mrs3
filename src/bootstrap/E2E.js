@@ -179,6 +179,84 @@ async function run(container) {
       result.errors.push('explorerCompiledSources: ' + String(err && err.message || err));
     }
   }
+  await step('projectSearch', `(async()=>{
+    const sleep = ms => new Promise(r => setTimeout(r, ms));
+    const out = {};
+    const ws = String(MVVM.app.workspace() || '').replace(/\\\\/g, '/');
+    const projectRoot = String(MVVM.explorer.treeRoot() || '').replace(/\\\\/g, '/');
+    out.ws = ws; out.projectRoot = projectRoot;
+    out.hasCompiled = (MVVM.explorer.compiledPaths() || []).length > 0;
+    const mainPath = ws + '/applications/main.c';
+    await MVVM.app.openFile(mainPath);
+    await sleep(250);
+    const tab = MVVM.editor.activeTab();
+    const view = tab && tab.view;
+    const lines = view.state.doc.toString().split('\\n');
+    let li = lines.findIndex(l => /rt_pin_write\\(/.test(l));
+    if (li < 0) li = lines.findIndex(l => /rt_pin_write/.test(l));
+    const ci = li >= 0 ? lines[li].indexOf('rt_pin_write') : 0;
+    out.activeTab = tab && tab.name;
+    out.sourceLine = li + 1;
+    MVVM.app.services.editorPort.revealLine(view, li + 1, ci + 1, true, 'rt_pin_write'.length);
+    await sleep(80);
+    out.selection = MVVM.editor.selectedText();
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'F', ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }));
+    await sleep(200);
+    out.afterShortcut = { view: MVVM.app.activeView(), query: MVVM.search.query(), sidebar: document.getElementById('sidebar').hidden === false, title: (document.getElementById('sidebar-title') || {}).textContent || '' };
+    const t0 = Date.now();
+    while (Date.now() - t0 < 30000) {
+      const s = MVVM.search.summary();
+      if (!/正在查找/.test(s) && /个结果|未找到|失败|无效/.test(s)) break;
+      await sleep(200);
+    }
+    const results = MVVM.search.results().slice();
+    const files = [...new Set(results.map(r => r.path))];
+    out.summary = MVVM.search.summary();
+    out.resultCount = results.length;
+    out.fileCount = files.length;
+    out.scope = { id: MVVM.search.scope(), root: MVVM.search.scopeRoot(), options: MVVM.search.scopeOptions().map(o => o.id + ':' + o.label), label: MVVM.search._scopeText(MVVM.search.activeScope()) };
+    out.hasMain = results.some(r => /gd32103c-eval\\/applications\\/main\\.c$/.test(String(r.rel || '')));
+    out.outsideBsp = results.some(r => /^(components|src|include|libcpu)\\//.test(String(r.rel || '')));
+    out.otherBspExcluded = results.every(r => !/^bsp\\/(?!gd32)/.test(String(r.rel || '')));
+    out.dom = { groups: document.querySelectorAll('#gs-results .search-group').length, hits: document.querySelectorAll('#gs-results .search-hit').length, scopeOptions: document.querySelectorAll('#gs-scope option').length, scopeVal: (document.getElementById('gs-scope') || {}).value, scopeRootText: (document.getElementById('gs-scope-root') || {}).textContent || '' };
+    const target = results.find(r => /^(components|src|libcpu)\\//.test(String(r.rel || ''))) || results.find(r => /\\/applications\\/main\\.c$/.test(String(r.rel || '')));
+    out.clickTarget = target ? { rel: target.rel, line: target.line, col: target.col } : null;
+    const rows = [...document.querySelectorAll('#gs-results .search-hit')];
+    const row = target ? rows.find(el => el.dataset.path === target.path && Number(el.dataset.line) === target.line) : null;
+    out.rowFound = !!row;
+    if (row) { row.click(); await sleep(700); }
+    const at = MVVM.editor.activeTab();
+    const av = at && at.view;
+    const sel = av ? av.state.selection.main : null;
+    out.opened = { path: at && at.path, line: av && sel ? av.state.doc.lineAt(sel.from).number : 0, selected: av && sel && !sel.empty ? av.state.sliceDoc(sel.from, sel.to) : '' };
+    out.jumpOk = !!(target && at && at.path === target.path && out.opened.line === target.line && out.opened.selected.toLowerCase() === 'rt_pin_write');
+    const ex = ['node_modules', '.git', '__pycache__', '.venv', 'dist', 'build', '.DS_Store'];
+    const onlyC = await api.fsSearch({ root: ws, roots: [ws], query: 'rt_pin_write', include: '*.c', excludePatterns: ex, maxResults: 50 });
+    out.globC = { ok: onlyC && onlyC.ok, hits: onlyC && onlyC.results && onlyC.results.length, allC: !!(onlyC && onlyC.results && onlyC.results.every(r => /\\.c$/i.test(r.path))) };
+    const onlyHC = await api.fsSearch({ root: ws, roots: [ws], query: 'rt_pin_write', include: '*.{h,c}', excludePatterns: ex, maxResults: 50 });
+    out.globHC = { ok: onlyHC && onlyHC.ok, hits: onlyHC && onlyHC.results && onlyHC.results.length, allHC: !!(onlyHC && onlyHC.results && onlyHC.results.every(r => /\\.[ch]$/i.test(r.path))) };
+    const badRe = await api.fsSearch({ root: ws, roots: [ws], query: '[', regex: true, excludePatterns: ex });
+    out.badRegex = { ok: badRe && badRe.ok, error: (badRe && badRe.error) || '' };
+    return JSON.stringify(out);
+  })()`);
+  {
+    try {
+      const ps = JSON.parse(result.steps.projectSearch || '{}');
+      const ok = ps.selection === 'rt_pin_write'
+        && ps.afterShortcut && ps.afterShortcut.view === 'search' && ps.afterShortcut.query === 'rt_pin_write'
+        && ps.resultCount > 0 && ps.hasMain && ps.outsideBsp && ps.otherBspExcluded
+        && ps.scope && ps.scope.id === 'project' && /\/rtt$/.test(String(ps.scope.root).replace(/\\/g, '/'))
+        && ps.scope.options.some(x => /^project:/.test(x)) && ps.scope.options.some(x => /^bsp:/.test(x))
+        && ps.dom && ps.dom.groups > 0 && ps.dom.hits > 0 && ps.dom.scopeOptions >= 2 && ps.dom.scopeVal === 'project'
+        && ps.rowFound && ps.jumpOk
+        && ps.globC && ps.globC.ok && ps.globC.hits > 0 && ps.globC.allC
+        && ps.globHC && ps.globHC.ok && ps.globHC.hits > 0 && ps.globHC.allHC
+        && ps.badRegex && ps.badRegex.ok === false && /正则/.test(ps.badRegex.error);
+      if (!ok) result.errors.push('projectSearch: ' + JSON.stringify(ps));
+    } catch (err) {
+      result.errors.push('projectSearch: ' + String(err && err.message || err));
+    }
+  }
   await step('riscvDownloadGdlink', `(async()=>{
     const root = MVVM.rtt.activeRoot();
     const env = await api.rttEnvironment({ root });

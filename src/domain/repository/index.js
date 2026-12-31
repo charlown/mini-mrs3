@@ -13,7 +13,8 @@
  *  remove(path): { ok, error? }
  *  reveal(path): void
  *  allFiles(root, excludes): string[]
- *  search(arg): { ok, results, truncated, error? }
+ *  search(arg): Promise<{ ok, results, truncated, root?, scanned?, totalFiles?, durationMs?, cancelled?, error? }>
+ *    arg: { root, roots?, files?, query, caseSensitive?, regex?, wholeWord?, include?, excludePatterns?, maxResults?, maxFiles? }
  */
 const IFileSystemRepository = Symbol('IFileSystemRepository');
 

@@ -151,7 +151,7 @@ class AppViewModel extends ViewModel {
     this.activeView.set(view);
     this.sidebarVisible.set(true);
     this.sidebarTitle.set({
-      explorer: '工程资源管理器', search: '工程中搜索', debug: '运行与调试', settings: '设置'
+      explorer: '工程资源管理器', search: '在项目中查找', debug: '运行与调试', settings: '设置'
     }[view] || '侧边栏');
     if (view === 'debug' && this.services.debug) this.services.debug.renderBreakpoints();
     if (view === 'search' && this.services.searchView) this.services.searchView.focus();
@@ -242,7 +242,7 @@ class AppViewModel extends ViewModel {
       { id: 'closeFolder', label: '关闭文件夹', icon: 'folder', action: () => this.setWorkspace(null) },
       { id: 'commandPalette', label: '显示所有命令', icon: 'command', key: 'Ctrl+Shift+P / F1', action: () => this.overlay.openPalette('>') },
       { id: 'quickOpen', label: '快速打开文件', icon: 'search', key: 'Ctrl+P', action: () => this.overlay.openPalette('') },
-      { id: 'globalSearch', label: '在文件中搜索', icon: 'search', key: 'Ctrl+Shift+F', action: () => this.showView('search') },
+      { id: 'globalSearch', label: '在项目中查找', icon: 'search', key: 'Ctrl+Shift+F', action: () => this.services.search.searchFromEditor() },
       { id: 'showExplorer', label: '显示资源管理器', icon: 'files', key: 'Ctrl+Shift+E', action: () => this.showView('explorer') },
       { id: 'showSettings', label: '打开设置', icon: 'settings', action: () => this.showView('settings') },
       { id: 'toggleSidebar', label: '切换侧边栏', icon: 'collapse', key: 'Ctrl+B', action: () => this.toggleSidebar() },
@@ -292,7 +292,7 @@ class AppViewModel extends ViewModel {
         { label: '重做', cmd: 'redo', key: 'Ctrl+Y' }, { type: 'separator' },
         { label: '查找', cmd: 'find', key: 'Ctrl+F' },
         { label: '替换', cmd: 'replace', key: 'Ctrl+H' },
-        { label: '在工程中搜索', cmd: 'globalSearch', key: 'Ctrl+Shift+F' },
+        { label: '在项目中查找', cmd: 'globalSearch', key: 'Ctrl+Shift+F' },
         { label: '切换行注释', cmd: 'toggleComment', key: 'Ctrl+/' }
       ]},
       { label: '工程', items: [
@@ -390,7 +390,7 @@ class AppViewModel extends ViewModel {
       ['Ctrl + O', '打开 BSP 文件夹'],
       ['Ctrl + S / Ctrl + Shift + S', '保存 / 另存为'],
       ['Ctrl + F / Ctrl + H', '文件内查找 / 替换'],
-      ['Ctrl + Shift + F', '工程中搜索'],
+      ['Ctrl + Shift + F', '在项目中查找'],
       ['F12 / Ctrl + Click', 'clangd: 转到定义'],
       ['Shift + F12', 'clangd: 查找所有引用'],
       ['Shift + Alt + F', 'clangd: 格式化当前 C/C++ 文档'],
